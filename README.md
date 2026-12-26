@@ -33,7 +33,10 @@ does this for Windows. If you don't need a separate kernel,
 
 ## Try it
 
-You need Linux with KVM and a GPU with a working Vulkan driver.
+You need Linux with KVM, a GPU with a working Vulkan driver, QEMU, and a recent
+[passt](https://passt.top) that has the command `pesto`. Arch Linux has all of it. Stable
+distributions may have an older passt: `--network user` works without it, but then the
+[machine is less isolated](#is-it-safe).
 
 ```sh
 git clone https://github.com/alimohammed1624/artemis && cd artemis
@@ -42,7 +45,7 @@ artemis doctor        # names the packages that are missing
 artemis create        # downloads Arch Linux, checks it, installs it
 ```
 
-`artemis create --distro ubuntu` makes an Ubuntu machine. If it is interrupted, run it
+`artemis create --distro ubuntu` makes an Ubuntu machine, and `fedora` a Fedora one. If it is interrupted, run it
 again and it continues.
 
 ## Use it
@@ -106,6 +109,8 @@ delays and frame rates.
 | Piece | State |
 | --- | --- |
 | Arch Linux and Ubuntu 26.04 machines | Tested |
+| Fedora 45 machines | Creating one and its GPU are tested, the rest isn't |
+| Your computer | Only tested on CachyOS, which is based on Arch Linux |
 | AMD Radeon 8060S | Tested |
 | Intel and NVIDIA | Untested |
 | Programs in windows, clipboard, sound, menu entries | Tested in KWin 6.8 and labwc |
@@ -120,7 +125,7 @@ The machine has its own kernel, so it separates programs better than a container
 does. Sharing the GPU weakens that: programs in the machine can send commands to
 graphics code on your host. Don't run software in it that you believe is hostile.
 
-The machine can't reach programs that listen only on your computer, unless you
+The machine can't reach programs that listen only on your computer (127.0.0.1), unless you
 choose `--network user`. Nothing listens for other computers.
 
 ## Develop
