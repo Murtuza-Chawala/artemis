@@ -30,7 +30,7 @@ INSTALL = {
     "arch": """
 systemctl is-enabled -q pacman-init.service && systemctl start pacman-init.service
 pgrep -x pacman >/dev/null || rm -f /var/lib/pacman/db.lck
-pacman -Syu --noconfirm --needed {packages}
+pacman -Syu --noconfirm --needed --disable-download-timeout {packages}
 pacman -Scc --noconfirm >/dev/null""",
     "ubuntu": """
 export DEBIAN_FRONTEND=noninteractive
