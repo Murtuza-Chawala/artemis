@@ -109,15 +109,6 @@ def pick_render_node(wanted):
     return nodes[0]
 
 
-def share_directory(text):
-    path = Path(text).expanduser().resolve()
-    if not path.is_dir():
-        raise Problem(f"The folder {path} doesn't exist.")
-    if path in (Path("/"), Path.home()) or cfg.home().resolve().is_relative_to(path):
-        raise Problem(f"Sharing {path} would give the guest your keys, passwords or its own files. Choose a folder in it.")
-    return str(path)
-
-
 def mode_for(wanted, node, native_works=None):
     """The kind of GPU sharing to start with. native_works is None before the
     guest could be asked; "both" then lets it try."""
@@ -137,7 +128,8 @@ def new_config(name, options):
         "name": name, "distro": distro, "stage": "new",
         "uid": os.getuid() if 1000 <= os.getuid() < 60000 else 1000,
         "memory": options.memory or default_memory(), "cpus": options.cpus or default_cpus(), "disk": options.disk or 100,
-        "share": share_directory(options.share) if options.share else None, "sound": True,
+        "share": cfg.share_directory(options.share, options.share_anyway) if options.share else None,
+        "share_anyway": options.share_anyway, "sound": True, "network": options.network or "passt",
         "gpu": options.gpu or "auto", "gpu_mode": mode_for(options.gpu, node), "render_node": node,
         "resolution": options.resolution or [1920, 1080],
         "mac": "52:54:00:" + ":".join(f"{byte:02x}" for byte in secrets.token_bytes(3)),
@@ -150,7 +142,8 @@ def create(options):
     machine = Machine(name)
     if machine.ready:
         raise Problem(f"\"{name}\" already exists. Start it with \"artemis start {name}\", or create another: artemis create NAME")
-    doctor.require(gpu=options.gpu != "off", share=bool(options.share))
+    network = options.network or machine.config.get("network", "passt")
+    doctor.require(gpu=options.gpu != "off", share=bool(options.share), passt=network == "passt")
     begun = bool(machine.config)
     if not begun:
         cfg.home().mkdir(parents=True, exist_ok=True)
@@ -163,6 +156,8 @@ def create(options):
         raise Problem(f"\"{name}\" was begun with {machine.config['distro']}. Continue without --distro, or start over after: artemis remove {name}")
     with cfg.lock(machine.dir / "create.lock"):
         if begun:
+            if options.network:         # the way on when passt is missing
+                machine.save(network=options.network)
             say(f"Continuing with \"{name}\" and the settings it was begun with.")
         machine.config = cfg.read_json(machine.dir / "config.json")
         steps(machine, options.skip_signature)

@@ -28,11 +28,12 @@ finish() {
     rm -rf "$work"
 }
 trap finish EXIT
+runtime() { PYTHONPATH=$here/lib python3 -c "import sys; from artemis import config; print(config.runtime_dir(sys.argv[1]))" "$ARTEMIS_HOME/$name"; }
 
 # GPU time that QEMU and its helpers have used, in milliseconds, from the kernel's
 # counters for each process. Other programs on the GPU don't count.
 gpu_time() {
-    python3 - "$(cat "${XDG_RUNTIME_DIR:-/tmp/artemis-$(id -u)}"/artemis/"$(printf %s "$ARTEMIS_HOME/$name" | sha256sum | cut -c1-12)"/qemu.pid | cut -d' ' -f1)" <<'PY'
+    python3 - "$(cut -d' ' -f1 "$(runtime)/qemu.pid")" <<'PY'
 import pathlib, re, sys
 parents = {}
 for stat in pathlib.Path("/proc").glob("[0-9]*/stat"):
@@ -85,6 +86,37 @@ check "the host reads it" grep -q "from the guest" "$work/share/guest.txt"
 check "files belong to you on the host" test "$(stat -c %u "$work/share/guest.txt" "$work/share/root.txt" | sort -u)" = "$(id -u)"
 check "and to the user in the guest" in_guest sh -c 'test "$(stat -c %U Shared/host.txt)" = artemis'
 
+check "Artemis' own files can't be shared" test "$(artemis settings $name --share "$ARTEMIS_HOME/$name" 2>&1 | grep -c "can't be shared")" = 1
+
+echo "What the guest can reach"
+python3 - "$work/port" "$work/hit" <<'PY' &
+import pathlib, socket, sys
+socks = []
+for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+    sock = socket.socket(family); sock.bind((address, socks[0].getsockname()[1] if socks else 0)); sock.listen(); sock.settimeout(120); socks.append(sock)
+pathlib.Path(sys.argv[1]).write_text(str(socks[0].getsockname()[1]))
+import select
+while ready := select.select(socks, [], [], 120)[0]:
+    for sock in ready:
+        connection, peer = sock.accept(); connection.sendall(b"SECRET"); connection.close()
+        with open(sys.argv[2], "a") as hits: hits.write(f"{peer}\n")
+PY
+listener=$!
+sleep 1; port=$(cat "$work/port")
+check "the test's listener works from the host" test "$(python3 -c "import socket; print(socket.create_connection(('127.0.0.1', $port)).recv(9).decode())")" = SECRET
+cat >"$work/share/reach.sh" <<'SH'
+targets="$(ip route show default | awk '{print $3}') $(ip -6 route show default | awk '{print $3 "%" $5}') $(ip route | grep -oE '([0-9]+\.){3}[0-9]+' | sort -u) 169.254.1.1 169.254.1.2 10.0.2.2 10.0.2.3 $2"
+for target in $targets; do
+    timeout 2 bash -c 'exec 3<>"/dev/tcp/$0/$1" && timeout 1 head -c 6 <&3' "$target" "$1" 2>/dev/null
+done
+true
+SH
+hits=$(wc -l <"$work/hit")
+answer=$(in_guest bash Shared/reach.sh "$port" "$(ip -o addr show scope global | awk '{sub("/.*", "", $4); printf "%s ", $4}')")
+check "the guest can't reach what listens only on the host" test "$answer" = "" -a "$(wc -l <"$work/hit")" = "$hits"
+check "but it reaches the internet" in_guest getent hosts example.com
+kill $listener
+
 echo "Commands, power and settings"
 in_guest sh -c 'exit 7'; check "exit codes are passed on" test $? = 7
 check "words are passed on unchanged" test "$(in_guest printf '%s|' 'a b' '$HOME' "it's")" = "a b|\$HOME|it's|"
@@ -99,7 +131,7 @@ check "new settings apply" test "$(in_guest sh -c 'nproc; head -qn1 /sys/class/d
 check "the clock agrees within a second" python3 -c "import sys, time; sys.exit(abs(float(sys.argv[1]) - time.time()) > 1)" "$(in_guest date +%s.%N)"
 
 echo "A crash"
-kill -9 "$(cut -d' ' -f1 "${XDG_RUNTIME_DIR:-/tmp/artemis-$(id -u)}"/artemis/"$(printf %s "$ARTEMIS_HOME/$name" | sha256sum | cut -c1-12)"/qemu.pid)"; sleep 2
+kill -9 "$(cut -d' ' -f1 "$(runtime)/qemu.pid")"; sleep 2
 check "a killed machine counts as off" test "$(field state)" = off
 check "and starts again" artemis start $name
 

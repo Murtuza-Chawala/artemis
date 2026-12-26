@@ -122,8 +122,19 @@ def directory():
     return path
 
 
+def record(path):
+    """The note beside an image that its signature was found to be valid."""
+    return path.with_suffix(".signed")
+
+
+def delete(path):
+    path.unlink()
+    record(path).unlink(missing_ok=True)
+
+
 def get(distro, skip_signature=False):
-    """The path of the distribution's current image, downloaded if necessary."""
+    """The path of the distribution's current image, downloaded if necessary. One
+    that was accepted without its signature is checked before it is used again."""
     source = DISTROS[distro]
     signed = bool(source.signature or source.image_signature) and not skip_signature
     if signed and not shutil.which("gpgv"):
@@ -133,13 +144,25 @@ def get(distro, skip_signature=False):
         checksum = published_checksum(distro, signed)
     except Problem as problem:
         old = sorted(directory().glob(f"{distro}-*.qcow2"), key=os.path.getmtime)
-        if old and "Can't download" in str(problem):
-            say(f"{problem}\nUsing the image downloaded earlier.")
-            return old[-1]
+        if "Can't download" in str(problem):
+            if usable := [path for path in old if not signed or record(path).exists()]:
+                say(f"{problem}\nUsing the image downloaded earlier.")
+                return usable[-1]
+            if old:
+                raise Problem(f"{problem}\nThe image downloaded earlier was never checked against its signature, which needs the network too. "
+                              "--skip-signature accepts it.") from None
         raise
     path = directory() / f"{distro}-{checksum[:16]}.qcow2"
     with cfg.lock(directory() / f".{distro}.lock", wait=3600):
         if path.exists():
+            if signed and not record(path).exists():
+                say(f"Checking the signature of the {source.title} image, which was accepted without it before")
+                if digest(path, checksum) != checksum:
+                    delete(path)
+                    raise Problem(f"The {source.title} image was changed since its download, so it was deleted. Try again.")
+                if source.image_signature:
+                    verify(distro, fetch(source.base + source.image_signature), path)
+                record(path).touch()
             return path
         part = path.with_suffix(".part")
         download(source.base + source.image, part, source.title)
@@ -149,7 +172,10 @@ def get(distro, skip_signature=False):
         if signed and source.image_signature:
             verify(distro, fetch(source.base + source.image_signature), part)
         part.chmod(0o444)
+        record(path).unlink(missing_ok=True)
         part.rename(path)
+        if signed:
+            record(path).touch()
     say(f"Checked {source.title}: the checksum{' and signature match' if signed else ' matches'}.")
     return path
 

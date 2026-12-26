@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import VERSION, qemu
-from .config import GIB, Problem, names, say, set_default, size
+from .config import GIB, Problem, names, say, set_default, share_directory, size
 from .guest import Machine
 
 APP_MODULES = ("apps", "windows", "remote", "export")
@@ -58,8 +58,8 @@ def parser():
     command.add_argument("--sound", choices=("on", "off"), help="whether the machine has a sound card")
     command.add_argument("--default", action="store_true", help="make this the machine that commands mean without a NAME")
     command = add("remove", remove, "Delete a machine, after showing its files and asking.")
-    command.add_argument("--yes", action="store_true", help="don't ask")
-    command.add_argument("--images", action="store_true", help="also delete downloaded images that no machine uses")
+    command.add_argument("--yes", action="store_true", help="don't ask; needs the machine's NAME")
+    command.add_argument("--images", action="store_true", help="delete downloaded images that no machine uses; without a NAME, only those")
     add("shell", shell, "Open a shell in a machine.")
     add("run", run, "Run a command in a machine: artemis run [NAME] -- COMMAND")
     add("doctor", doctor, "Check what this computer lacks, and which package has it.", named=False, json=True)
@@ -73,6 +73,9 @@ def hardware(command):
     command.add_argument("--memory", type=number(1, 1024), metavar="GB", help="the most memory it can take; unused memory is given back")
     command.add_argument("--cpus", type=number(1, 255), metavar="N", help="how many CPUs it has")
     command.add_argument("--share", metavar="DIR", help="a folder on this computer that appears as ~/Shared in the machine")
+    command.add_argument("--share-anyway", action="store_true", help="allow sharing your whole home directory")
+    command.add_argument("--network", choices=("passt", "user"),
+                         help="user is QEMU's own network, for computers without passt; the guest can then reach programs that listen only on this computer")
     command.add_argument("--gpu", choices=("auto", "venus", "native", "off"),
                          help="how it shares the GPU: auto picks native where the machine's drivers support it, otherwise venus")
     command.add_argument("--resolution", type=resolution, metavar="WxH", help="size of its screen (default: 1920x1080)")
@@ -117,7 +120,15 @@ def on(name):
     if not machine.running:
         say(f"Starting \"{machine.name}\"")
         machine.start()
+        look_at_gpu(machine)
     return machine
+
+
+def look_at_gpu(machine):
+    """After the kind of GPU sharing was changed, check that it works."""
+    if not machine.config.get("gpu_info"):
+        from . import create as maker
+        maker.check_gpu(machine)
 
 
 def start(options):
@@ -129,6 +140,8 @@ def start(options):
         if qemu.state(machine) == "paused":
             raise Problem(f"\"{machine.name}\" paused again. Free some space on the drive with {machine.dir}.")
     machine.start()
+    if was == "off":
+        look_at_gpu(machine)
     say(f"\"{machine.name}\" {'was already on' if was == 'running' else 'is on'}.")
 
 
@@ -204,9 +217,11 @@ def settings(options):
     if options.share:
         if not qemu.virtiofsd():
             raise Problem("Sharing a folder needs virtiofsd. Install the package virtiofsd.")
-        changes["share"] = maker.share_directory(options.share)
+        changes |= {"share": share_directory(options.share, options.share_anyway), "share_anyway": options.share_anyway}
     if options.no_share:
         changes["share"] = None
+    if options.network:
+        changes["network"] = options.network
     if options.sound:
         changes["sound"] = options.sound == "on"
     if options.gpu:
@@ -216,6 +231,8 @@ def settings(options):
         # One made without the native driver, or without a GPU, was never asked: use what surely works.
         works = machine.config.get("native_works", False)
         changes |= {"gpu": options.gpu, "gpu_mode": maker.mode_for(options.gpu, node, works), "render_node": node}
+        if changes["gpu_mode"] != machine.config.get("gpu_mode"):
+            changes["gpu_info"] = {}
     if options.default:
         set_default(machine.name)
         say(f"Commands without a name now mean \"{machine.name}\".")
@@ -223,7 +240,7 @@ def settings(options):
         machine.save(**changes)
         say(f"Saved.{' It applies after: artemis stop ' + machine.name + ', artemis start ' + machine.name if pending(machine) else ''}")
     if options.json or not (changes or options.default):
-        shown = {key: machine.config.get(key) for key in ("memory", "cpus", "disk", "gpu", "gpu_mode", "render_node", "resolution", "share", "sound")}
+        shown = {key: machine.config.get(key) for key in ("memory", "cpus", "disk", "gpu", "gpu_mode", "render_node", "resolution", "share", "sound", "network")}
         if options.json:
             print(json.dumps(shown, indent=2))
         else:
@@ -234,39 +251,48 @@ def settings(options):
 
 def remove(options):
     from . import images
-    machine = Machine.load(options.name) if options.name or names() or not options.images else None
-    if machine:
-        print(f"This deletes the machine \"{machine.name}\" with everything in it:")
-        for path in sorted(machine.dir.iterdir()):
-            used = sum(file.lstat().st_blocks * 512 for file in (path, *path.rglob("*"))) if path.is_dir() else path.lstat().st_blocks * 512
-            print(f"  {path}  {size(used)}")
-        if machine.config.get("share"):
-            print(f"The shared folder {machine.config['share']} stays.")
-        if machine.running:
-            print("It is on, and its power will be cut.")
-    if not options.yes:
-        if not sys.stdin.isatty():
-            raise Problem("Nothing was deleted. Add --yes to delete without being asked.")
-        if input("Delete it? [y/N] ").strip().lower() not in ("y", "yes"):
-            say("Nothing was deleted.")
-            return 1
-    if machine:
-        if export := app_module("export"):
-            if hasattr(export, "forget"):
-                export.forget(machine)          # its entries in the application menu
-        machine.stop(force=True)
-        runtime = machine.runtime
-        shutil.rmtree(machine.dir)
-        shutil.rmtree(runtime, ignore_errors=True)
-        say(f"Deleted \"{machine.name}\".")
+    if options.name or not options.images:
+        if options.yes and not options.name:
+            raise Problem("Name the machine to delete without being asked: artemis remove NAME --yes")
+        remove_machine(Machine.load(options.name), options.yes)
     left = images.unused()
     if options.images:
         for path in left:
-            path.unlink()
+            images.delete(path)
             say(f"Deleted {path}")
+        if not left:
+            say("There are no unused images.")
     elif left:
         say(f"Kept {size(sum(path.stat().st_size for path in left))} of downloaded images for the next machine. "
             "To delete them too: artemis remove --images")
+
+
+def remove_machine(machine, yes):
+    print(f"This deletes the machine \"{machine.name}\" with everything in it:")
+    for path in sorted(machine.dir.iterdir()):
+        used = sum(file.lstat().st_blocks * 512 for file in (path, *path.rglob("*"))) if path.is_dir() else path.lstat().st_blocks * 512
+        print(f"  {path}  {size(used)}")
+    if machine.config.get("share"):
+        print(f"The shared folder {machine.config['share']} stays.")
+    if machine.running:
+        print("It is on, and its power will be cut.")
+    if not yes:
+        if not sys.stdin.isatty():
+            raise Problem(f"Nothing was deleted. To delete without being asked: artemis remove {machine.name} --yes")
+        if input("Delete it? [y/N] ").strip().lower() not in ("y", "yes"):
+            raise Problem("Nothing was deleted.")
+    with machine.lock(wait=10):
+        qemu.stop(machine, force=True)
+        # QEMU's lock on the disk also tells of one that this command doesn't know about.
+        disk = machine.dir / "disk.qcow2"
+        if disk.exists():
+            qemu.wait_disk(disk, 20)
+        if export := app_module("export"):
+            export.forget(machine.name)         # its entries in the application menu
+        runtime = machine.runtime
+        shutil.rmtree(machine.dir)
+        shutil.rmtree(runtime, ignore_errors=True)
+    say(f"Deleted \"{machine.name}\".")
 
 
 def shell(options):
@@ -286,12 +312,12 @@ def doctor(options):
     from . import doctor as checker
     found = checker.checks()
     command = checker.install_command(found)
-    bad = any(item["required"] in (True, "gpu") and not item["ok"] for item in found)
+    bad = any(item["required"] in (True, "gpu", "passt") and not item["ok"] for item in found)
     if options.json:
         print(json.dumps({"ok": not bad, "checks": found, "install": command}, indent=2))
         return int(bad)
     for item in found:
-        mark = "ok" if item["ok"] else "MISSING" if item["required"] in (True, "gpu") else "optional"
+        mark = "ok" if item["ok"] else "MISSING" if item["required"] in (True, "gpu", "passt") else "optional"
         print(f"{mark:10}{item['name']}" + (f": {item['advice']}" if item["advice"] else ""))
     for gpu in qemu.render_nodes():
         print(f"{'':10}{gpu['node']} ({gpu['driver']}): {'native contexts and Venus' if qemu.supports_native(gpu['node']) else 'Venus'}")

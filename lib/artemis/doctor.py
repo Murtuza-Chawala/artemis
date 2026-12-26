@@ -68,9 +68,7 @@ def checks():
           "Your user can't use the GPU. Run \"sudo usermod -aG render $USER\" and log in again." if nodes
           else "No GPU with a working driver was found (/dev/dri/renderD*).")
     check("Folder sharing", qemu.virtiofsd(), "share", "Install virtiofsd to use --share.", "virtiofsd")
-    check("Network through passt", qemu.has_passt(), False,
-          "Install passt from late 2026 or newer. Without it, QEMU's slower network is used, and the guest can reach "
-          "programs that listen only on this computer.", "passt")
+    check("Network through passt", qemu.has_passt(), "passt", qemu.NO_PASST, "passt")
     check("Signature checks", shutil.which("gpgv"), False, "Install GnuPG to check the images' signatures.", "gpgv")
     return found
 
@@ -82,9 +80,9 @@ def install_command(found):
     return f"{INSTALLERS[host]} {' '.join(dict.fromkeys(names))}" if names and host else None
 
 
-def require(gpu=True, share=False):
+def require(gpu=True, share=False, passt=True):
     """Stop with one message that lists everything a new machine lacks."""
-    wanted = {True, *(["gpu"] if gpu else []), *(["share"] if share else [])}
+    wanted = {True, *(["gpu"] if gpu else []), *(["share"] if share else []), *(["passt"] if passt else [])}
     missing = [item for item in checks() if not item["ok"] and item["required"] in wanted]
     if missing:
         command = install_command(missing)

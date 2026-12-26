@@ -31,16 +31,21 @@ def home():
     return (Path(data) if data else Path.home() / ".local/share") / "artemis"
 
 
+def runtime_base():
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    return Path(base) / "artemis" if base and os.path.isdir(base) else Path(f"/tmp/artemis-{os.getuid()}")
+
+
 def runtime_dir(directory):
     """A short private directory for a machine's sockets, whose names can hold
-    only about 100 characters. It is emptied when the computer restarts."""
-    base = os.environ.get("XDG_RUNTIME_DIR")
-    base = Path(base) / "artemis" if base and os.path.isdir(base) else Path(f"/tmp/artemis-{os.getuid()}")
+    only about 100 characters. It is emptied when the computer restarts. The
+    machine has the same one however its own directory was reached."""
+    base = runtime_base()
     base.mkdir(mode=0o700, exist_ok=True)
     found = base.lstat()
     if found.st_uid != os.getuid() or found.st_mode & 0o077 or not base.is_dir() or base.is_symlink():
         raise Problem(f"{base} is not private to you, so Artemis won't use it. Remove it and try again.")
-    path = base / hashlib.sha256(os.fsencode(directory)).hexdigest()[:12]
+    path = base / hashlib.sha256(os.fsencode(os.path.realpath(directory))).hexdigest()[:12]
     path.mkdir(mode=0o700, exist_ok=True)
     return path
 
@@ -108,6 +113,34 @@ def lock(path, wait=0, busy="Another artemis command is working on this machine.
                     raise Problem(busy) from None
                 time.sleep(0.1)
         yield
+
+
+def overlap(one, other):
+    """Whether two directories are the same or one contains the other, also
+    through links and mounts. Either may not exist yet."""
+    one, other = Path(os.path.realpath(one)), Path(os.path.realpath(other))
+    if one.is_relative_to(other) or other.is_relative_to(one):
+        return True
+    for inner, outer in ((one, other), (other, one)):
+        for parent in (inner, *inner.parents):
+            with contextlib.suppress(OSError):
+                if os.path.samefile(parent, outer):
+                    return True
+    return False
+
+
+def share_directory(text, anyway=False):
+    """The folder to share, if the guest may have it. It is asked for again at
+    every start, because links and folders change."""
+    path = Path(os.path.realpath(Path(text).expanduser()))
+    if not path.is_dir():
+        raise Problem(f"The folder {path} doesn't exist.")
+    for private in (home(), runtime_base()):
+        if overlap(path, private):
+            raise Problem(f"{path} can't be shared, because Artemis keeps its machines and their keys in {private}. Choose another folder.")
+    if not anyway and Path(os.path.realpath(Path.home())).is_relative_to(path):
+        raise Problem(f"Sharing {path} gives the guest your personal files, keys and passwords. Choose a folder in it, or add --share-anyway.")
+    return str(path)
 
 
 def size(number):

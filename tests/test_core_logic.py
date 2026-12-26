@@ -138,6 +138,31 @@ class Images(Home):
         self.machine(image=path.name)
         self.assertEqual(images.unused(), [])
 
+    def test_an_image_accepted_without_signature_is_checked_later(self):
+        data = b"image"
+        checksum = hashlib.sha256(data).hexdigest()
+        files = {"x.img": data, "SUMS": f"{checksum}  x.img\n".encode(), "SUMS.sig": b"signature"}
+        self.serve(files)
+        signed = images.Distro("Test", images.DISTROS["test"].base, "x.img", "SUMS", signature="SUMS.sig")
+        with mock.patch.dict(images.DISTROS, {"test": signed}), mock.patch.object(images, "say"), \
+                mock.patch.object(images.shutil, "which", return_value="/usr/bin/gpgv"), mock.patch.object(images, "verify") as verify:
+            path = images.get("test", skip_signature=True)
+            verify.assert_not_called()
+            self.assertFalse(images.record(path).exists())
+            verify.side_effect = Problem("not valid")
+            with self.assertRaisesRegex(Problem, "not valid"):
+                images.get("test")
+            offline = mock.patch.object(images, "fetch", side_effect=Problem("Can't download it"))
+            with offline, self.assertRaisesRegex(Problem, "never checked"):
+                images.get("test")
+            with offline:
+                self.assertEqual(images.get("test", skip_signature=True), path)
+            verify.side_effect = None
+            self.assertEqual(images.get("test"), path)
+            self.assertTrue(images.record(path).exists())
+            with offline:
+                self.assertEqual(images.get("test"), path)
+
     def test_wrong_checksum_is_deleted(self):
         self.serve({"x.img": b"bad", "SUMS": f"{'0' * 64}  x.img\n".encode()})
         with mock.patch.object(images, "say"), self.assertRaisesRegex(Problem, "doesn't match"):
@@ -199,6 +224,38 @@ class State(Home):
         file.write_text(f"{os.getpid()} {qemu.birth(os.getpid())}")
         self.assertTrue(machine.running)
 
+    def test_a_link_leads_to_the_same_machine(self):
+        machine = self.machine()
+        (machine.runtime / "qemu.pid").write_text(f"{os.getpid()} {qemu.birth(os.getpid())}")
+        link = Path(self.temporary.name, "link")
+        link.symlink_to(self.home)
+        with mock.patch.dict(os.environ, {"ARTEMIS_HOME": str(link)}):
+            self.assertTrue(guest.Machine("one").running)
+
+    def test_no_start_without_passt_unless_asked(self):
+        machine = self.machine()
+        with mock.patch.object(qemu, "has_passt", return_value=False), mock.patch.object(qemu, "detached") as started, \
+                mock.patch.object(os, "access", return_value=True):
+            with self.assertRaisesRegex(Problem, "package passt"):
+                qemu.start(machine)
+            started.assert_not_called()
+            started.side_effect = Problem("QEMU would start")
+            machine.save(network="user")
+            with self.assertRaisesRegex(Problem, "QEMU would start"):
+                qemu.start(machine)
+
+    def test_passt_keeps_the_guest_from_the_host(self):
+        machine = self.machine(forwards=[{"guest": 80, "host": 8081, "proto": "udp"}])
+        with mock.patch.object(qemu, "detached") as started, open(os.devnull, "w") as log:
+            started.return_value.wait.return_value = 0
+            qemu.start_passt(machine.config, machine.runtime, log)
+        words = started.call_args.args[0]
+        self.assertIn("--no-map-gw", words)
+        self.assertFalse({"--map-host-loopback", "--map-guest-addr"} & set(words))
+        for option in ("--tcp-ports", "--udp-ports"):
+            for index in (index for index, word in enumerate(words) if word == option):
+                self.assertTrue(words[index + 1].startswith("127.0.0.1/"))
+
     def test_forward_is_remembered(self):
         machine = self.machine()
         port = machine.forward(8080)
@@ -234,11 +291,41 @@ class Creating(Home):
         self.assertFalse(create.is_native([venus, "llvmpipe (LLVM 21, 256 bits)", ""]))
         self.assertTrue(create.is_native([venus, "AMD Radeon 8060S Graphics (RADV STRIX_HALO)"]))
 
-    def test_sharing_everything_is_refused(self):
-        for path in ("/", str(Path.home()), str(self.home), str(self.home.parent)):
-            self.home.mkdir(exist_ok=True)
-            with self.assertRaises(Problem, msg=path):
-                create.share_directory(path)
+    def test_artemis_files_are_never_shared(self):
+        machine = self.machine()
+        link = Path(self.temporary.name, "link")
+        link.symlink_to(self.home)
+        below = Path(self.temporary.name, "below")
+        below.symlink_to(machine.dir)
+        for path in ("/", self.home, self.home.parent, machine.dir, link, link / "one", below, machine.runtime, os.environ["XDG_RUNTIME_DIR"]):
+            for anyway in (False, True):
+                with self.assertRaisesRegex(Problem, "can't be shared", msg=path):
+                    config.share_directory(path, anyway)
+
+    def test_sharing_the_home_directory_needs_a_yes(self):
+        own = Path(self.temporary.name, "user")
+        (own / "work").mkdir(parents=True)
+        with mock.patch.object(Path, "home", return_value=own):
+            with self.assertRaisesRegex(Problem, "--share-anyway"):
+                config.share_directory(own)
+            self.assertEqual(config.share_directory(own, True), os.path.realpath(own))
+            self.assertEqual(config.share_directory(own / "work"), os.path.realpath(own / "work"))
+
+    def test_a_shared_folder_is_checked_at_every_start(self):
+        machine = self.machine()
+        folder = Path(self.temporary.name, "folder")
+        folder.mkdir()
+        shared = config.share_directory(folder)
+        folder.rmdir()
+        folder.symlink_to(machine.dir)
+        with mock.patch.object(qemu, "detached") as started, self.assertRaisesRegex(Problem, "can't be shared"):
+            qemu.start_virtiofsd({**CONFIG, "share": shared}, machine.runtime, None)
+        folder.unlink()
+        folder.symlink_to(Path(self.temporary.name, "elsewhere"))
+        Path(self.temporary.name, "elsewhere").mkdir()
+        with mock.patch.object(qemu, "detached"), self.assertRaisesRegex(Problem, "now leads to"):
+            qemu.start_virtiofsd({**CONFIG, "share": shared}, machine.runtime, None)
+        started.assert_not_called()
 
     def test_doctor_knows_the_family(self):
         self.assertEqual(doctor.family('ID=cachyos\nID_LIKE=arch\n'), "arch")
@@ -254,6 +341,37 @@ class Commands(Home):
         for bad in (["create", "--memory", "0"], ["create", "--resolution", "big"], ["create", "--distro", "gentoo"], ["nothing"]):
             with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
                 cli.parser().parse_args(bad)
+
+    def remove(self, *words):
+        with mock.patch.object(cli, "say"), mock.patch("builtins.print"), mock.patch("sys.stderr"):
+            return cli.main(["remove", *words])
+
+    def test_removing_images_leaves_machines(self):
+        machine = self.machine(image="used.qcow2")
+        used, old = images.directory() / "used.qcow2", images.directory() / "old.qcow2"
+        used.touch()
+        old.touch()
+        self.assertEqual(self.remove("--images", "--yes"), 0)
+        self.assertEqual((machine.dir.exists(), used.exists(), old.exists()), (True, True, False))
+
+    def test_removing_without_asking_needs_a_name(self):
+        machine = self.machine()
+        self.assertEqual(self.remove("--yes"), 1)
+        self.assertTrue(machine.dir.exists())
+
+    def test_removing_a_machine_removes_its_menu_entries(self):
+        machine = self.machine()
+        with mock.patch.object(cli, "app_module") as module:
+            self.assertEqual(self.remove("one", "--yes"), 0)
+        module.return_value.forget.assert_called_once_with("one")
+        self.assertFalse(machine.dir.exists())
+
+    def test_a_disk_in_use_is_not_deleted(self):
+        machine = self.machine()
+        (machine.dir / "disk.qcow2").touch()
+        with mock.patch.object(qemu, "wait_disk", side_effect=Problem("in use")):
+            self.assertEqual(self.remove("one", "--yes"), 1)
+        self.assertTrue((machine.dir / "disk.qcow2").exists())
 
     def test_problems_are_one_line(self):
         with mock.patch("sys.stderr") as errors:

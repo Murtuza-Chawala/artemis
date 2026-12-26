@@ -21,6 +21,8 @@ from .config import GIB, Problem, say
 QEMU = "qemu-system-x86_64"
 DNS = "169.254.1.1"                     # where the guest sends DNS queries; passt passes them on
 MEMORY = "artemis-memory"
+NO_PASST = ("Install the package passt, in a version with the command pesto. Without it, --network user uses QEMU's own network, "
+            "in which the guest can reach programs that listen only on this computer.")
 HOSTMEM = 16 * GIB                      # address space, not memory, for GPU buffers that programs map
 
 
@@ -132,7 +134,8 @@ def command(config, directory, runtime, memory, *, seed=False, passt=True, share
         *network_options(config, passt, runtime),
         *(["-chardev", f"socket,id=share,path={escape(runtime / 'share.sock')}",
            "-device", "vhost-user-fs-pci,chardev=share,tag=share"] if share else []),
-        *(["-audiodev", f"{sound},id=sound", "-device", "virtio-sound-pci,audiodev=sound"] if sound else []),
+        # One stream only plays. A second one would let the guest hear the microphone.
+        *(["-audiodev", f"{sound},id=sound", "-device", "virtio-sound-pci,audiodev=sound,streams=1"] if sound else []),
         "-device", "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on",
         "-device", "virtio-rng-pci",
         "-device", "qemu-xhci", "-device", "usb-tablet", "-device", "usb-kbd",
@@ -236,14 +239,17 @@ def start_passt(config, runtime, log):
 def start_virtiofsd(config, runtime, log):
     """Serve the shared folder. Whatever user writes in the guest, the files
     belong to you, and yours belong to the guest's account."""
-    path = Path(config["share"])
-    if not path.is_dir():
-        raise Problem(f"The shared folder {path} doesn't exist. Create it, or choose another with: artemis settings {config['name']} --share DIR")
+    try:
+        path = cfg.share_directory(config["share"], config.get("share_anyway"))
+        if path != config["share"]:
+            raise Problem(f"The shared folder {config['share']} now leads to {path}.")
+    except Problem as problem:
+        raise Problem(f"{problem}\nTo share another folder or none, run: artemis settings {config['name']} --share DIR, or --no-share") from None
     program = virtiofsd()
     if not program:
         raise Problem("Sharing a folder needs virtiofsd. Install the package virtiofsd, or turn sharing off with: "
                       f"artemis settings {config['name']} --no-share")
-    detached([program, "--shared-dir", str(path), "--socket-path", str(runtime / "share.sock"), "--sandbox", "namespace",
+    detached([program, "--shared-dir", path, "--socket-path", str(runtime / "share.sock"), "--sandbox", "namespace",
               *ownership(os.getuid(), os.getgid(), config["uid"]), "--log-level", "warn"], stdout=log, stderr=log)
     for _ in range(100):
         if (runtime / "share.sock").exists():
@@ -264,16 +270,19 @@ def last_line(path):
     return lines[-1] if lines else "it gave no reason"
 
 
+def disk_in_use(path):
+    """Whether some QEMU holds the disk, by QEMU's own lock on the file."""
+    done = subprocess.run(["qemu-img", "info", str(path)], capture_output=True, text=True)
+    return bool(done.returncode and "lock" in done.stderr)
+
+
 def wait_disk(path, timeout=60):
     """Wait until no QEMU holds the disk. The kernel can let go of it seconds after
     the process has ended, when the drive is busy."""
     end = time.monotonic() + timeout
     while True:
-        done = subprocess.run(["qemu-img", "info", str(path)], capture_output=True, text=True)
-        if done.returncode == 0:
+        if not disk_in_use(path):
             return
-        if "lock" not in done.stderr:
-            raise Problem(f"Can't use the disk: {done.stderr.strip()}")
         if time.monotonic() > end:
             raise Problem(f"Another program is using {path}. Close it and try again.")
         time.sleep(0.5)
@@ -300,7 +309,9 @@ def start(machine):
     if changes:
         machine.save(**changes)
         config = machine.config
-    passt = has_passt()
+    passt = config.get("network", "passt") == "passt"
+    if passt and not has_passt():
+        raise Problem(f"This machine needs passt for its network. {NO_PASST}\nTo accept that, run: artemis settings {config['name']} --network user")
     memory = create_memory(config["memory"] * GIB)
     try:
         with open(machine.dir / "qemu.log", "w") as log:
@@ -320,7 +331,7 @@ def start(machine):
             raise Problem(f"QEMU didn't start: {last_line(machine.dir / 'qemu.log')}")
         with contextlib.suppress(OSError, ValueError, Problem):
             qmp(machine, "query-status")
-            machine.save(running={"passt": passt, **{key: config.get(key) for key in ("gpu_mode", "memory", "cpus", "resolution", "share", "sound")}})
+            machine.save(running={"passt": passt, **{key: config.get(key) for key in ("gpu_mode", "memory", "cpus", "resolution", "share", "sound", "network")}})
             return
         time.sleep(0.1)
     process.kill()
@@ -484,4 +495,7 @@ def clean(machine):
     else:
         os.kill(helper_pid(machine), signal.SIGTERM)
     for path in machine.runtime.iterdir():
-        path.unlink(missing_ok=True)
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
