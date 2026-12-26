@@ -102,8 +102,7 @@ def gpu_options(mode, node, resolution):
 
 def network_options(config, passt, runtime):
     if passt:
-        # Not "-netdev stream": with QEMU 11.2 and passt 2026_12_23 the guest stopped
-        # receiving packets seconds after about half of the starts.
+        # Packets go between the guest and passt directly, not through QEMU.
         return ["-chardev", f"socket,id=passt,path={escape(runtime / 'net.sock')}", "-netdev", "vhost-user,id=net,chardev=passt",
                 "-device", f"virtio-net-pci,netdev=net,mac={config['mac']},romfile="]
     rules = [f"hostfwd=tcp:127.0.0.1:{config['ssh_port']}-:22"]
@@ -123,7 +122,8 @@ def command(config, directory, runtime, memory, *, seed=False, passt=True, share
         "-smp", f"{config['cpus']},sockets=1,cores={config['cpus']},threads=1",
         "-m", f"{size >> 20}M",
         "-object", f"memory-backend-file,id=mem,size={size},share=on,align=2M,mem-path={memory}",
-        "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=allow,resourcecontrol=allow",
+        # virglrenderer starts a helper for Vulkan, and Venus fails with elevateprivileges=deny.
+        "-sandbox", "on,obsolete=deny,spawn=allow,resourcecontrol=allow",
         "-vga", "none", *gpu_options(config["gpu_mode"], config["render_node"], config["resolution"]),
         "-drive", f"if=none,id=disk,format=qcow2,{drive},file={escape(directory / 'disk.qcow2')}",
         "-object", "iothread,id=io", "-device", "virtio-blk-pci,drive=disk,iothread=io,serial=artemis,bootindex=0",
@@ -216,13 +216,20 @@ def start_passt(config, runtime, log):
     listens only on this computer, and nothing listens beyond 127.0.0.1."""
     command = ["passt", "--quiet", "--one-off", "--vhost-user", "--socket", str(runtime / "net.sock"), "--conf-path", str(runtime / "ports.sock"),
                "--pid", str(runtime / "passt.pid"),
+               # Its default is the system log, and it stops working whenever that is held up.
+               "--log-file", str(runtime / "passt.log"),
                "--address", "10.0.2.15", "--netmask", "24", "--gateway", "10.0.2.2", "--no-map-gw",
                *dns_options(), "--no-dhcp-search",
                "--tcp-ports", f"127.0.0.1/{config['ssh_port']}:22"]
     for entry in config.get("forwards", []):
         command += [f"--{entry['proto']}-ports", f"127.0.0.1/{entry['host']}:{entry['guest']}"]
     process = detached(command, stdout=log, stderr=log)     # returns when it is listening
-    if process.wait(timeout=20):
+    try:
+        failed = process.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        raise Problem("The network helper passt didn't start within 20 s. Try again.") from None
+    if failed:
         raise Problem(f"The network helper passt didn't start: {last_line(log.name)}")
 
 
@@ -313,7 +320,7 @@ def start(machine):
             raise Problem(f"QEMU didn't start: {last_line(machine.dir / 'qemu.log')}")
         with contextlib.suppress(OSError, ValueError, Problem):
             qmp(machine, "query-status")
-            machine.save(running={"passt": passt, "gpu_mode": config["gpu_mode"], "memory": config["memory"], "cpus": config["cpus"]})
+            machine.save(running={"passt": passt, **{key: config.get(key) for key in ("gpu_mode", "memory", "cpus", "resolution", "share", "sound")}})
             return
         time.sleep(0.1)
     process.kill()
