@@ -13,7 +13,7 @@ available() {
     for name in "$@"; do
         case $kind in
             arch) pacman -Si "$name" ;;
-            debian) apt-cache show "$name" ;;
+            debian) apt-cache policy "$name" | grep 'Candidate: [^(]' ;;
             fedora) dnf -q list --available "$name" || rpm -q "$name" ;;
         esac >/dev/null 2>&1 && echo "$name" || echo "Not in $NAME: $name" >&2
     done
@@ -72,6 +72,10 @@ case $kind in
         ;;
 esac
 
+# Devices normally belong to whoever sits at the screen, and nobody does here.
+for group in audio video render; do
+    ! getent group $group >/dev/null || usermod -aG $group "$user"
+done
 # The user's services, like sound, also run without a login on a screen.
 loginctl enable-linger "$user"
 mkdir -p /usr/local/lib/systemd/user
