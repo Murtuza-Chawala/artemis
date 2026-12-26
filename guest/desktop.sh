@@ -33,6 +33,7 @@ session)
     rm -f "$state/ready"
     (umask 077; head -c 24 /dev/urandom | base64 | tr -d '+/=\n' > "$state/code")
     export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=labwc:wlroots
+    export LANG="${LANG:-C.UTF-8}"
     unset DISPLAY WAYLAND_DISPLAY
     # Its own message bus, so that programs in windows on the host stay apart.
     exec dbus-run-session -- labwc -s "$here/desktop.sh inside"

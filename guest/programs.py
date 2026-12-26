@@ -169,6 +169,8 @@ def surroundings():
     """What programs look at to choose Wayland, falling back to X11."""
     os.environ.update(XDG_SESSION_TYPE="wayland", QT_QPA_PLATFORM="wayland;xcb", SDL_VIDEODRIVER="wayland,x11",
                       MOZ_ENABLE_WAYLAND="1", ELECTRON_OZONE_PLATFORM_HINT="auto", _JAVA_AWT_WM_NONREPARENTING="1")
+    if not os.environ.get("LANG"):
+        os.environ["LANG"] = "C.UTF-8"
     # End with waypipe: some programs run on when their window is gone.
     ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)
     if not os.environ.get("DISPLAY") and shutil.which("Xwayland"):
