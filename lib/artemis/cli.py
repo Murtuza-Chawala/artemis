@@ -3,6 +3,7 @@
 import argparse
 import importlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -310,7 +311,9 @@ def main(argv=None):
     options = parser().parse_args(argv)
     options.rest = rest
     try:
-        return options.handler(options) or 0
+        code = options.handler(options) or 0
+        sys.stdout.flush()
+        return code
     except Problem as problem:
         print(f"artemis: {problem}", file=sys.stderr)
         return 1
@@ -318,7 +321,7 @@ def main(argv=None):
         print("artemis: Stopped.", file=sys.stderr)
         return 130
     except BrokenPipeError:
-        sys.stderr.close()
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())      # the reader, like "head", has left
         return 1
     except (OSError, subprocess.SubprocessError) as error:
         print(f"artemis: {error}", file=sys.stderr)
