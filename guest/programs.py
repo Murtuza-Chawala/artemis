@@ -165,6 +165,11 @@ def icons(names):
 TERMINALS = (["foot"], ["konsole", "-e"], ["gnome-terminal", "--wait", "--"], ["kgx", "--"], ["xterm", "-e"])
 
 
+def end_with_parent():
+    """Get SIGTERM when the parent process ends: waypipe, or this script."""
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)
+
+
 def surroundings():
     """What programs look at to choose Wayland, falling back to X11."""
     os.environ.update(XDG_SESSION_TYPE="wayland", QT_QPA_PLATFORM="wayland;xcb", SDL_VIDEODRIVER="wayland,x11",
@@ -174,8 +179,7 @@ def surroundings():
     os.environ.setdefault("MESA_LOADER_DRIVER_OVERRIDE", "zink")
     if not os.environ.get("LANG"):
         os.environ["LANG"] = "C.UTF-8"
-    # End with waypipe: some programs run on when their window is gone.
-    ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)
+    end_with_parent()                   # some programs run on when their window is gone
     if not os.environ.get("DISPLAY") and os.environ.get("WAYLAND_DISPLAY") and shutil.which("Xwayland"):
         x11_display()
 
@@ -188,8 +192,8 @@ def x11_display():
 
 
 def run(name, arguments, size=None):
-    """Replace this process with the program. Exit codes 126 and 127 mean what
-    they do in a shell."""
+    """Run the program and say on stderr when it started and how it ended: some
+    versions of waypipe don't pass the exit code on."""
     files = desktop_files()
     if name in files:
         entry = read_entry(files[name])
@@ -213,12 +217,17 @@ def run(name, arguments, size=None):
     if size:
         width, height = size.split("x")
         words = ["gamescope", "-f", "-W", width, "-H", height, "-w", width, "-h", height, "--", *words]
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda *_: sys.exit(143))         # and the program with it
     print("artemis: started", file=sys.stderr, flush=True)
     try:
-        os.execvp(words[0], words)
+        code = subprocess.Popen(words, preexec_fn=end_with_parent).wait()
     except OSError as error:
         print(f"{words[0]}: {error.strerror}", file=sys.stderr)
-        sys.exit(126)
+        code = 126
+    code = 128 - code if code < 0 else code
+    print(f"artemis: ended {code}", file=sys.stderr, flush=True)
+    sys.exit(code)
 
 
 if __name__ == "__main__":

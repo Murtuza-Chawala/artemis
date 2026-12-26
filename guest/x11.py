@@ -64,7 +64,7 @@ def start(number, sock):
     listening = ["-listenfd", str(sock.fileno())]
     if shutil.which("xwayland-satellite"):
         return [subprocess.Popen(["xwayland-satellite", f":{number}", *listening], pass_fds=[sock.fileno()])]
-    running = [subprocess.Popen(["Xwayland", f":{number}", "-rootful", "-geometry", "1280x800", "-noreset", *listening],
+    running = [subprocess.Popen(["Xwayland", f":{number}", "-geometry", "1280x800", "-decorate", "-noreset", *listening],
                                 pass_fds=[sock.fileno()])]
     if manager := shutil.which("matchbox-window-manager"):
         running.append(subprocess.Popen([manager, "-use_titlebar", "no"], env={**os.environ, "DISPLAY": f":{number}"}))

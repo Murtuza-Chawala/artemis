@@ -79,6 +79,7 @@ class Guest(unittest.TestCase):
         done = self.script("run", "hello")
         self.assertEqual((done.returncode, done.stdout), (3, "wayland\n"))
         self.assertIn(windows.STARTED, done.stderr)
+        self.assertEqual(windows.ENDED.search(done.stderr)[1], "3")
         done = self.script("run", "nonexistent-program")
         self.assertEqual(done.returncode, 127)
         self.assertNotIn(windows.STARTED, done.stderr)
@@ -104,9 +105,17 @@ class Commands(unittest.TestCase):
         argv = self.command({"--secctx", "--remote-socket"}, "app")
         self.assertLess(argv.index("--secctx"), argv.index("ssh"))
 
+    def test_outcome(self):
+        for text, returned, expected in (("artemis: started\nartemis: ended 3\n", 0, 3), ("artemis: started\nartemis: ended 0\n", 0, 0),
+                                         ("There is no program named x.\n", 0, 127), ("", 255, 255), ("artemis: started\n", 0, 0)):
+            with self.subTest(text=text), tempfile.NamedTemporaryFile("w") as file:
+                file.write(text)
+                file.flush()
+                self.assertEqual(windows.outcome(types.SimpleNamespace(returncode=returned), file.name), expected)
+
     def test_messages(self):
         with tempfile.NamedTemporaryFile("w+") as file:
-            file.write('[1.2 ERR waypipe-server(1) x.rs:1] noise\nartemis: started\nIt broke\nError: "src/main.rs:1544: noise"\n')
+            file.write('[1.2 ERR waypipe-server(1) x.rs:1] noise\nartemis: started\nIt broke\nartemis: ended 1\nError: "src/main.rs:1544: noise"\n')
             file.flush()
             self.assertEqual(windows.messages(file.name), "It broke")
 

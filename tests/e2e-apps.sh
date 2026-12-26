@@ -82,14 +82,16 @@ echo "--- Windows"
 has_window() { "$here/list_windows.py" | grep -qiE "$1"; }
 opens() { timeout 60 "$artemis" open -m "$name" "${@:3}" >/dev/null && until_true 15 has_window "$2" && ok "$1" || bad "$1"; }
 opens "a GTK program opens in its own window" "Widget.?Factory" gtk4-widget-factory
-opens "an X11 program opens in its own window" "xclock" xclock
+# Where xwayland-satellite isn't packaged, X11 programs are in a window of the X server.
+x11=xclock; guest sh -c 'command -v xwayland-satellite' >/dev/null || x11="Xwayland on"
+opens "an X11 program opens in a window (\"$x11\")" "$x11" xclock
 opens "a Vulkan program opens in its own window" "vkcube" vkcube --width 640 --height 480
 grim "$pictures/e2e-windows.png"
 log=$ARTEMIS_HOME/$name/logs/vkcube.log
 device=$(sed -n 's/^Selected GPU [0-9]*: \(.*\), type.*/\1/p' "$log")
 case $device in ''|*llvmpipe*) bad "vkcube uses the GPU ($device)" ;; *) ok "vkcube uses the GPU ($device)" ;; esac
 guest pkill -f 'vkcube|xclock|widget-factory' >/dev/null 2>&1
-check "windows close with their programs" until_true 10 eval '! has_window "vkcube|xclock|widget"'
+check "windows close with their programs" until_true 10 eval '! has_window "vkcube|xclock|Xwayland on|widget"'
 
 for size in 1280x720 1920x1080; do
     timeout 30 "$artemis" open -m "$name" --wait timeout 11.5 stdbuf -oL vkgears -size $size >/dev/null 2>&1

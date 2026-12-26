@@ -20,6 +20,7 @@ from . import apps
 from .config import Problem, say
 
 STARTED = "artemis: started"            # programs.py prints this right before the program runs
+ENDED = re.compile(r"^artemis: ended (\d+)$", re.M)              # and this afterwards
 NOISE = re.compile(r" waypipe-|^Error: \"src/main\.rs|^timeout: ")    # waypipe's own messages
 INSTALL = "Install your distribution's package \"waypipe\": pacman -S waypipe, apt install waypipe or dnf install waypipe."
 
@@ -86,9 +87,17 @@ def log_file(machine, program):
 def messages(path):
     """What a log says to the user: the program's last words, not waypipe's."""
     text = Path(path).read_text(errors="replace")
-    lines = [line for line in text.splitlines() if line.strip() and STARTED not in line and not NOISE.search(line)]
+    lines = [line for line in text.splitlines() if line.strip() and not line.startswith("artemis: ") and not NOISE.search(line)]
     from .export import clean
     return clean(" ".join(lines[-3:]), 400)
+
+
+def outcome(process, log):
+    """The exit code of a program that has ended. Not every waypipe passes it on."""
+    text = Path(log).read_text(errors="replace")
+    if ended := ENDED.search(text):
+        return int(ended[1])
+    return process.returncode or (0 if STARTED in text else 127)
 
 
 def launch(machine, program, arguments=(), play=False, timeout=30):
@@ -108,8 +117,8 @@ def launch(machine, program, arguments=(), play=False, timeout=30):
     settled = time.monotonic() + 1    # a program that can't start usually ends at once
     while process.poll() is None and time.monotonic() < settled:
         time.sleep(0.05)
-    if process.returncode:
-        raise Problem(f"{program} closed again right away: {messages(log) or f'exit code {process.returncode}'}")
+    if process.poll() is not None and (code := outcome(process, log)):
+        raise Problem(f"{program} closed again right away: {messages(log) or f'exit code {code}'}")
     return process, log
 
 
@@ -161,7 +170,10 @@ def open_program(options):
         print(json.dumps({"machine": machine.name, "program": program, "pid": process.pid, "log": str(log)}), flush=True)
     elif not options.from_menu:
         say(f"{program} is open.")
-    return process.wait() if options.wait else None
+    if options.wait:
+        process.wait()
+        return outcome(process, log)
+    return None
 
 
 def notify(text):
