@@ -86,7 +86,7 @@ class Guest(unittest.TestCase):
 
 class Commands(unittest.TestCase):
     def machine(self, **config):
-        return types.SimpleNamespace(runtime=Path("/run/x"), config={"helpers": ["xwayland-satellite"], "gpu_mode": "native", **config},
+        return types.SimpleNamespace(runtime=Path("/run/x"), config={"gpu_mode": "native", **config},
                                      ssh_argv=lambda *extra: ["ssh", *extra, "artemis@127.0.0.1"])
 
     def command(self, known, *words, **config):
@@ -100,11 +100,9 @@ class Commands(unittest.TestCase):
         self.assertEqual(shlex.split(" ".join(remote))[3:], ["app", *nasty])
 
     def test_options_depend_on_versions(self):
-        self.assertNotIn("--xwls", self.command(set(), "app"))
-        self.assertNotIn("--xwls", self.command({"--xwls"}, "app", helpers=[]))
-        argv = self.command({"--xwls", "--secctx", "--remote-socket"}, "app")
-        self.assertLess(argv.index("--xwls"), argv.index("ssh"))
-        self.assertIn("--secctx", argv)
+        self.assertEqual(self.command(set(), "app")[:2], ["/bin/waypipe", "ssh"])
+        argv = self.command({"--secctx", "--remote-socket"}, "app")
+        self.assertLess(argv.index("--secctx"), argv.index("ssh"))
 
     def test_messages(self):
         with tempfile.NamedTemporaryFile("w+") as file:

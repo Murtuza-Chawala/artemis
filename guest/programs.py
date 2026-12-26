@@ -4,7 +4,7 @@
     programs.py list            JSON on stdout: every program that a menu would show
     programs.py icons           reads IDs on stdin, one per line; JSON of PNG icons
     programs.py run ID [ARG...] starts a program by its desktop file, or a command
-    programs.py play ID [ARG...] the same, full-screen
+    programs.py play WIDTHxHEIGHT ID [ARG...]   the same, full-screen
 
 The host never sees or runs a desktop file's command. It sends the ID back, and
 this script looks the command up again, here.
@@ -169,24 +169,25 @@ def surroundings():
     """What programs look at to choose Wayland, falling back to X11."""
     os.environ.update(XDG_SESSION_TYPE="wayland", QT_QPA_PLATFORM="wayland;xcb", SDL_VIDEODRIVER="wayland,x11",
                       MOZ_ENABLE_WAYLAND="1", ELECTRON_OZONE_PLATFORM_HINT="auto", _JAVA_AWT_WM_NONREPARENTING="1")
+    # waypipe reads pictures through Vulkan and refuses buffers from OpenGL's usual
+    # driver on a shared GPU: X11 windows then stay black. So OpenGL uses Vulkan too.
+    os.environ.setdefault("MESA_LOADER_DRIVER_OVERRIDE", "zink")
     if not os.environ.get("LANG"):
         os.environ["LANG"] = "C.UTF-8"
     # End with waypipe: some programs run on when their window is gone.
     ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)
-    if not os.environ.get("DISPLAY") and shutil.which("Xwayland"):
-        x11_window()
+    if not os.environ.get("DISPLAY") and os.environ.get("WAYLAND_DISPLAY") and shutil.which("Xwayland"):
+        x11_display()
 
 
-def x11_window():
-    """Without xwayland-satellite, give X11 programs one window of their own.
-    A helper listens on the display's socket and starts Xwayland when needed."""
-    helper = Path(__file__).with_name("x11.py")
-    done = subprocess.run([sys.executable, str(helper)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+def x11_display():
+    """Start the helper that gives X11 programs a display."""
+    done = subprocess.run([sys.executable, str(Path(__file__).with_name("x11.py"))], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
     if done.stdout.startswith(":"):
         os.environ["DISPLAY"] = done.stdout.strip()
 
 
-def run(name, arguments, play=False):
+def run(name, arguments, size=None):
     """Replace this process with the program. Exit codes 126 and 127 mean what
     they do in a shell."""
     files = desktop_files()
@@ -209,8 +210,9 @@ def run(name, arguments, play=False):
         print(f"There is no program named {words[0]}.", file=sys.stderr)
         sys.exit(127)
     surroundings()
-    if play and shutil.which("gamescope"):
-        words = ["gamescope", "-f", "--", *words]
+    if size:
+        width, height = size.split("x")
+        words = ["gamescope", "-f", "-W", width, "-H", height, "-w", width, "-h", height, "--", *words]
     print("artemis: started", file=sys.stderr, flush=True)
     try:
         os.execvp(words[0], words)
@@ -225,5 +227,7 @@ if __name__ == "__main__":
         json.dump(listing(), sys.stdout)
     elif what == "icons":
         json.dump(icons(sys.stdin.read().splitlines()), sys.stdout)
-    elif what in ("run", "play"):
-        run(sys.argv[2], sys.argv[3:], what == "play")
+    elif what == "run":
+        run(sys.argv[2], sys.argv[3:])
+    elif what == "play":
+        run(sys.argv[3], sys.argv[4:], sys.argv[2])

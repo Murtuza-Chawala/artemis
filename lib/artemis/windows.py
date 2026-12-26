@@ -56,19 +56,18 @@ def command(machine, program, arguments=(), play=False):
     """The command line that opens a program."""
     binary = waypipe()
     known = options_of(binary)
-    helpers = machine.config.get("helpers", [])
     argv = [binary]
     if "--remote-socket" in known:      # private directories instead of /tmp, on both sides
         argv += ["--socket", str(machine.runtime / "wp"), "--remote-socket", f"/run/user/{machine.config.get('uid', 1000)}/wp"]
     if "--secctx" in known:             # the host's desktop then treats it as sandboxed
         argv += ["--secctx", "io.github.artemis"]
-    if "--xwls" in known and "xwayland-satellite" in helpers:
-        argv += ["--xwls"]
     if play and hardware_video(machine):
         argv += ["--video", "h264,hw"]
     # The quickest cipher on processors with AES. ssh_argv() starts with "ssh".
     ssh = machine.ssh_argv("-c", "aes128-gcm@openssh.com,aes256-gcm@openssh.com,chacha20-poly1305@openssh.com")
-    remote = ["python3", f"{apps.GUEST}/programs.py", "play" if play else "run", program, *arguments]
+    width, height = machine.config.get("resolution", (1920, 1080))
+    how = ["play", f"{int(width)}x{int(height)}"] if play else ["run"]
+    remote = ["python3", f"{apps.GUEST}/programs.py", *how, program, *arguments]
     # waypipe passes these words to ssh, which joins them for the guest's shell.
     return [*argv, "ssh", *ssh[1:], *(quote(word) for word in remote)]
 
@@ -154,6 +153,8 @@ def open_program(options):
     if options.from_menu and not machine.running:
         notify(f"Starting {machine.name}. This takes a few seconds.")
     apps.ready(machine)
+    if options.play and "gamescope" not in machine.config.get("helpers", []):
+        raise Problem(f"Playing full-screen needs gamescope in {machine.name}, and its distribution doesn't have it. Use: artemis open")
     program = choose(machine, options.program)
     process, log = launch(machine, program, [*options.arguments, *options.rest], options.play)
     if options.json:
