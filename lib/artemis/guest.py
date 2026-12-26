@@ -70,7 +70,7 @@ class Machine:
         if wait:
             self.wait_reachable()
 
-    def stop(self, force=False, timeout=90):
+    def stop(self, force=False, timeout=120):     # systemd gives a stuck service 90 s
         """Shut it down and wait until it is off."""
         from . import qemu
         with self.lock(wait=10):

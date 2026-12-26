@@ -458,7 +458,7 @@ def wait_off(machine, timeout):
     return True
 
 
-def stop(machine, force=False, timeout=90):
+def stop(machine, force=False, timeout=120):
     if not pid(machine):
         clean(machine)
         return
