@@ -16,8 +16,27 @@ screenshots of your other windows where the desktop supports that.
 - **OpenGL uses Vulkan** (Mesa's Zink) for programs in windows. waypipe refuses the
   buffers of the usual OpenGL driver, and X11 windows stayed black.
 - **X11 programs** get their windows through xwayland-satellite. Ubuntu and Debian
-  don't package it. There, the X11 programs that one command opens share a window.
+  don't package it. There, an X11 program runs in a window of the X server instead.
 - **Sound** doesn't use this connection. The machine's sound card plays on the host.
+
+### Measured
+
+Radeon 8060S, Arch guest with the native driver, 1920x1080. The computer ran about
+nine other virtual machines meanwhile, and the frame rates of `open` followed its load.
+
+| | Key to picture (median of 20) | vkgears |
+| --- | --- | --- |
+| A program on the host itself | 16 ms | not measured |
+| `artemis open` | 17 ms | 15 to 56 frames per second |
+| `artemis play` | 33 ms | 56 to 60 |
+| `artemis desktop`, in Chrome | 56 ms, up to the page | 57 to 60, whole desktop |
+
+Taking one look at the screen took 16 ms itself, so shorter delays can't be told
+apart. The browser's delay was measured in the page, without its last step to the
+screen. `open` is quickest to react, and `play` keeps its frame rate better at large sizes.
+
+Tested in labwc and in KWin 6.8, both running hidden, with Arch and Ubuntu 26.04 guests.
+Not tested: Fedora and Debian guests, other desktops, NVIDIA and Intel GPUs, and games.
 
 ## The desktop in the browser
 
