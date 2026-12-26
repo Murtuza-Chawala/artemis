@@ -18,7 +18,7 @@ QEMU variant of cemu: a real VM with its own kernel, where cemu is a container.
 | Path | Owner | What it is |
 | --- | --- | --- |
 | `artemis` | core | Executable launcher, Python 3 standard library only |
-| `lib/artemis/` | core | `cli.py`, `config.py`, `images.py`, `seed.py`, `qemu.py`, `guest.py` |
+| `lib/artemis/` | core | `cli.py`, `config.py`, `create.py`, `doctor.py`, `images.py`, `seed.py`, `qemu.py`, `guest.py` |
 | `lib/artemis/apps.py`, `windows.py`, `remote.py`, `export.py` | apps | Program list, windows on the host, desktop in the browser, menu entries |
 | `guest/` | apps | Files and scripts installed in the guest |
 | `tests/` | both | `test_core_*.py`, `test_apps_*.py`, and end-to-end scripts |
@@ -57,3 +57,22 @@ code or None. Words after `--` are in `options.rest`. `cli.machine_option(parser
 Commands: `create`, `start`, `stop`, `status`, `list`, `settings`, `remove`,
 `shell`, `run`, `doctor` (core), and `open`, `apps`, `desktop`, `play`, `export`,
 `unexport` (apps). All accept `--json` where output is useful to scripts.
+
+## Decisions in the core
+
+- **GPU:** `auto` starts a new guest with Venus and DRM native context, asks its Mesa
+  which one works, and keeps one. [Measurements](measurements.md) has the reasons.
+- **Creating is a list of steps** (`new`, `drivers`, `ready` in `config.json`), so it can
+  continue. Until `ready` the disk doesn't wait for the drive (`cache=unsafe`). If the
+  computer restarted meanwhile, creating starts over.
+- **Network:** passt with vhost-user, without its mapping of the gateway to the host, so
+  the guest can't reach what listens only on the host. QEMU's own network can't prevent
+  that, so it needs `--network user`. passt logs to a file: with the system log as its
+  target it stopped passing packets while that was held up.
+- **QEMU's sandbox is on**, except that it may start programs and change privileges,
+  because virglrenderer's helper for Venus needs that.
+- **Shared folder:** virtiofsd, as your user. It may not overlap Artemis' own files, which
+  is checked again at every start. Everything the guest writes belongs to you.
+- **Sound only plays.** The guest gets no microphone.
+- **A machine is found by its resolved path**, and QEMU counts as running until its last
+  thread has ended and its lock on the disk is gone.
