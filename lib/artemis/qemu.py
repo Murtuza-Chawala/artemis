@@ -474,14 +474,17 @@ def stop(machine, force=False, timeout=120):
             raise Problem(f"{machine.name} is paused, probably because this computer's drive is full. Free some space and run "
                           f"artemis start {machine.name}, or cut its power with: artemis stop {machine.name} --force")
         # A desktop may answer the power button with a question, so ask the agent first.
-        try:
-            converse(machine.runtime / "agent.sock", {"execute": "guest-ping"}, timeout=3)
-            with contextlib.suppress(OSError):          # it gives no answer to this
-                converse(machine.runtime / "agent.sock", {"execute": "guest-shutdown"}, timeout=1)
-        except (OSError, ValueError, Problem):
-            qmp(machine, "system_powerdown")
+        # It gets both requests in one connection: one sent right after another
+        # connection was closed can be lost.
+        begin = time.monotonic()
+        with contextlib.suppress(OSError, ValueError, Problem):         # it gives no answer to the second
+            converse(machine.runtime / "agent.sock", {"execute": "guest-ping"}, {"execute": "guest-shutdown"}, timeout=2)
+        if not wait_off(machine, 15):
+            with contextlib.suppress(OSError, ValueError, Problem):
+                qmp(machine, "system_powerdown")
+        timeout = max(1, timeout - (time.monotonic() - begin))
         if not wait_off(machine, timeout):
-            raise Problem(f"{machine.name} is still shutting down after {timeout:.0f} s. Wait, or cut its power with: "
+            raise Problem(f"{machine.name} is still shutting down. Wait, or cut its power with: "
                           f"artemis stop {machine.name} --force")
     clean(machine)
 
