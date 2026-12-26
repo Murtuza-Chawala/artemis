@@ -170,7 +170,14 @@ def end_with_parent():
     ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)
 
 
-def surroundings():
+def speaks_wayland(program):
+    """Whether a program is linked with Wayland's library, directly or through a
+    toolkit. Scripts and programs that load it later count as no."""
+    done = subprocess.run(["ldd", shutil.which(program)], capture_output=True, text=True, errors="replace")
+    return "libwayland-client.so" in done.stdout
+
+
+def surroundings(program):
     """What programs look at to choose Wayland, falling back to X11."""
     os.environ.update(XDG_SESSION_TYPE="wayland", QT_QPA_PLATFORM="wayland;xcb", SDL_VIDEODRIVER="wayland,x11",
                       MOZ_ENABLE_WAYLAND="1", ELECTRON_OZONE_PLATFORM_HINT="auto", _JAVA_AWT_WM_NONREPARENTING="1")
@@ -181,7 +188,10 @@ def surroundings():
         os.environ["LANG"] = "C.UTF-8"
     end_with_parent()                   # some programs run on when their window is gone
     if not os.environ.get("DISPLAY") and os.environ.get("WAYLAND_DISPLAY") and shutil.which("Xwayland"):
-        x11_display()
+        # Many programs only look whether there is an X server. Without
+        # xwayland-satellite, that alone would open the X server's empty window.
+        if shutil.which("xwayland-satellite") or not speaks_wayland(program):
+            x11_display()
 
 
 def x11_display():
@@ -213,7 +223,7 @@ def run(name, arguments, size=None):
     if shutil.which(words[0]) is None:
         print(f"There is no program named {words[0]}.", file=sys.stderr)
         sys.exit(127)
-    surroundings()
+    surroundings(words[0])
     if size:
         width, height = size.split("x")
         words = ["gamescope", "-f", "-W", width, "-H", height, "-w", width, "-h", height, "--", *words]

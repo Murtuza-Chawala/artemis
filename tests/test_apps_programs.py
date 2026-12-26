@@ -68,6 +68,11 @@ class Guest(unittest.TestCase):
         self.assertFalse({"hidden", "missing", "broken"} & set(found))
         self.assertEqual((found["good"]["name"], found["good"]["categories"]), ("Good one", ["Game", "Utility"]))
 
+    def test_speaks_wayland(self):
+        for text, expected in (("\tlibwayland-client.so.0 => /lib/x (0x1)\n", True), ("\tlibX11.so.6 => /lib/x (0x1)\n", False), ("", False)):
+            with mock.patch.object(guest.subprocess, "run", return_value=types.SimpleNamespace(stdout=text)):
+                self.assertEqual(guest.speaks_wayland("sh"), expected)
+
     def test_command(self):
         entry = {"Name": "It", "Exec": 'app "a b" --x=%u %% %i %c %f', "Icon": "pic"}
         self.assertEqual(guest.command(entry, "/x.desktop", ["one two"]),
