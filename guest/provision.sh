@@ -76,6 +76,10 @@ esac
 for group in audio video render; do
     ! getent group $group >/dev/null || usermod -aG $group "$user"
 done
+# Lets PipeWire run before other programs. Otherwise sound breaks up while they are busy.
+mkdir -p /etc/systemd/system/user@.service.d
+printf '[Service]\nLimitRTPRIO=88\nLimitNICE=-11\nLimitMEMLOCK=infinity\n' > /etc/systemd/system/user@.service.d/artemis.conf
+systemctl daemon-reload
 # The user's services, like sound, also run without a login on a screen.
 loginctl enable-linger "$user"
 mkdir -p /usr/local/lib/systemd/user /etc/wireplumber/wireplumber.conf.d
