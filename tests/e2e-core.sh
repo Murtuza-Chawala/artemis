@@ -72,11 +72,17 @@ esac
 check "the compiler for the test installs" in_guest sudo $tools
 cp "$here"/tests/compute.{c,comp} "$work/share/"
 check "the compute test builds" in_guest sh -c 'cd /tmp && cp ~/Shared/compute.* . && glslangValidator -V compute.comp -o compute.spv && gcc -O2 compute.c -o compute -lvulkan'
-before=$(gpu_time)
-check "compute results are correct" in_guest /tmp/compute /tmp/compute.spv 3000
-cat "$work/out" | sed 's/^/      /'
-after=$(gpu_time)
-check "the host's GPU did the work (${before:-?} to ${after:-?} ms)" test "${after:-0}" -gt $((${before:-0} + 100))
+# The counters are read while the program runs: with Venus they belong to a helper of
+# QEMU that ends with the program.
+before=$(gpu_time) after=0
+in_guest /tmp/compute /tmp/compute.spv 3000 >"$work/compute" 2>&1 & computing=$!
+while kill -0 $computing 2>/dev/null; do
+    now=$(gpu_time); [ "${now:-0}" -gt "$after" ] && after=$now
+    sleep 0.2
+done
+check "compute results are correct" wait $computing
+sed 's/^/      /' "$work/compute"
+check "the host's GPU did the work (${before:-?} to $after ms)" test "$after" -gt $((${before:-0} + 100))
 
 echo "The shared folder"
 echo "from the host" >"$work/share/host.txt"
