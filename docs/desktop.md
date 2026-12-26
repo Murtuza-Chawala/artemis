@@ -27,9 +27,9 @@ nine other virtual machines meanwhile, and the frame rates of `open` followed it
 | | Key to picture (median of 20) | vkgears |
 | --- | --- | --- |
 | A program on the host itself | 16 ms | not measured |
-| `artemis open` | 17 ms | 15 to 56 frames per second |
-| `artemis play` | 33 ms | 56 to 60 |
-| `artemis desktop`, in Chrome | 56 ms, up to the page | 57 to 60, whole desktop |
+| `artemis open` | 17 ms | 15 to 61 frames per second |
+| `artemis play` | 33 ms | 52 to 62 |
+| `artemis desktop`, in Chrome | 56 ms, up to the page | 46 to 61, whole desktop |
 
 Taking one look at the screen took 16 ms itself, so shorter delays can't be told
 apart. The browser's delay was measured in the page, without its last step to the
