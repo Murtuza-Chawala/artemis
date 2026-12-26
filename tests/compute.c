@@ -47,7 +47,8 @@ int main(int argc, char **argv) {
     vkGetBufferMemoryRequirements(device, buffer, &needs);
     VkPhysicalDeviceMemoryProperties kinds;
     vkGetPhysicalDeviceMemoryProperties(gpu, &kinds);
-    uint32_t kind = 0, flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    /* Cached, or the CPU needs 0.2 s to read the numbers once. */
+    uint32_t kind = 0, flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     while (kind < kinds.memoryTypeCount && !((needs.memoryTypeBits >> kind & 1) && (kinds.memoryTypes[kind].propertyFlags & flags) == flags)) kind++;
     VkDeviceMemory memory;
     DO(vkAllocateMemory(device, &(VkMemoryAllocateInfo){.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = needs.size, .memoryTypeIndex = kind}, NULL, &memory));
