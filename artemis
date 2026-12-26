@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Artemis: a Linux VM that shares this computer's GPU. See README.md."""
+
+import sys
+from pathlib import Path
+
+if sys.version_info < (3, 10):
+    sys.exit("artemis: Python 3.10 or newer is needed.")
+
+sys.dont_write_bytecode = True          # keep the checkout clean
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+
+from artemis.cli import main            # noqa: E402  (the path has to be set first)
+
+sys.exit(main())

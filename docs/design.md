@@ -27,16 +27,32 @@ QEMU variant of cemu: a real VM with its own kernel, where cemu is a container.
 
 `guest.py` provides, and `apps` uses:
 
-- `Machine.load(name)`: `name`, `dir`, `config` (dict), `running`, `start()`, `stop()`
-- `machine.run(argv, input=None, check=True, user=None)`: runs in the guest over SSH
-- `machine.ssh_argv(*extra)`: the full ssh command line, for tunnels and waypipe
-- `machine.put(local, remote, mode)`: copies a file in
-- `machine.wait_ready(timeout)`: returns when provisioning is finished
-- `machine.forward(guest_port, host_port, proto)`: adds a loopback forward
+- `Machine.load(name=None, finished=False)`: a machine, or the default one. `name`,
+  `dir`, `config` (dict), `save(**changes)`, `runtime` (a short private directory for
+  sockets), `ready`, `running`, `start(wait=True)`, `stop(force=False)`
+- `machine.run(argv, input=None, check=True, user=None, timeout=None, capture=True)`: runs
+  in the guest over SSH. A list is passed word for word, a string is run by `sh`.
+  `user="root"` uses sudo. Returns a `CompletedProcess` with text, or bytes if `input` is
+  bytes
+- `machine.ssh_argv(*extra)`: the ssh command line up to the destination, for tunnels and
+  waypipe. `extra` are ssh options; append the remote command yourself
+- `machine.put(local, remote, mode=0o644, user=None)`: copies a file, or bytes, in
+- `machine.wait_ready(timeout=180)`: returns when provisioning is finished. Don't call it in
+  `provision()`, which is part of it
+- `machine.forward(guest_port, host_port=None, proto="tcp")`: adds a loopback forward, now and
+  after every start, and returns the host's port. `machine.unforward(host_port, proto)`
+- The guest's account is `guest.USER` (`artemis`), with sudo without a password
+
+`config.py` provides `Problem(text)` for one-line errors that say what to do next,
+`say(text)` for progress on stderr, `home()`, `read_json` and `write_json`.
 
 `apps` provides `register(subparsers)` in each of its modules, which `cli.py`
 calls, and `provision(machine)` in `apps.py`, which `create` calls once the guest
-answers. A machine's files are in `~/.local/share/artemis/<name>/`.
+answers and its GPU drivers are installed. It must be safe to run again. A command sets
+`parser.set_defaults(handler=function)`. The function gets the options and returns an exit
+code or None. Words after `--` are in `options.rest`. `cli.machine_option(parser)` adds
+`-m NAME`; pass `options.machine` to `Machine.load`. A machine's files are in
+`~/.local/share/artemis/<name>/`, or in `$ARTEMIS_HOME/<name>/`.
 
 Commands: `create`, `start`, `stop`, `status`, `list`, `settings`, `remove`,
 `shell`, `run`, `doctor` (core), and `open`, `apps`, `desktop`, `play`, `export`,
