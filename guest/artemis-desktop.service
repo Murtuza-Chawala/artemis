@@ -1,0 +1,8 @@
+[Unit]
+Description=The desktop that "artemis desktop" shows in a browser
+
+[Service]
+ExecStart=/usr/local/lib/artemis/desktop.sh session
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=5
