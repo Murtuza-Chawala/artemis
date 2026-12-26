@@ -151,18 +151,19 @@ def create(options):
     if machine.ready:
         raise Problem(f"\"{name}\" already exists. Start it with \"artemis start {name}\", or create another: artemis create NAME")
     doctor.require(gpu=options.gpu != "off", share=bool(options.share))
-    if not machine.config:
+    begun = bool(machine.config)
+    if not begun:
         cfg.home().mkdir(parents=True, exist_ok=True)
         config = new_config(name, options)
         machine.dir.mkdir(mode=0o700, exist_ok=True)
         machine.save(**config)
         say(f"Creating \"{name}\": {images.DISTROS[config['distro']].title}, up to {config['memory']} GB of memory, {config['cpus']} CPUs. "
             "This takes a few minutes.")
-    else:
-        if options.distro and options.distro != machine.config["distro"]:
-            raise Problem(f"\"{name}\" was begun with {machine.config['distro']}. Continue without --distro, or start over after: artemis remove {name}")
-        say(f"Continuing with \"{name}\" and the settings it was begun with.")
+    elif options.distro and options.distro != machine.config["distro"]:
+        raise Problem(f"\"{name}\" was begun with {machine.config['distro']}. Continue without --distro, or start over after: artemis remove {name}")
     with cfg.lock(machine.dir / "create.lock"):
+        if begun:
+            say(f"Continuing with \"{name}\" and the settings it was begun with.")
         machine.config = cfg.read_json(machine.dir / "config.json")
         steps(machine, options.skip_signature)
     say(f"\"{name}\" is ready. Try: artemis shell{'' if len(cfg.names()) == 1 else ' ' + name}")
