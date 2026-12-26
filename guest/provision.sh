@@ -78,7 +78,8 @@ for group in audio video render; do
 done
 # The user's services, like sound, also run without a login on a screen.
 loginctl enable-linger "$user"
-mkdir -p /usr/local/lib/systemd/user
+mkdir -p /usr/local/lib/systemd/user /etc/wireplumber/wireplumber.conf.d
+cp "$here/wireplumber.conf" /etc/wireplumber/wireplumber.conf.d/artemis.conf
 cp "$here/artemis-desktop.service" /usr/local/lib/systemd/user/
 runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$user")" sh -c '
     systemctl --user daemon-reload

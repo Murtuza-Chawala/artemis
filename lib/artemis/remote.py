@@ -5,18 +5,19 @@ but its pictures come over UDP, from a port that it picks for every viewer and
 announces at an address that only exists inside the VM. So a small proxy runs on
 the host while the desktop is in use. It passes the web page on through SSH, and
 when TailRemote answers a viewer, it opens that one UDP port on 127.0.0.1 and
-puts this address into the answer. Other computers can't connect.
+puts this address into the answer. Nothing listens beyond 127.0.0.1, with one
+exception for Firefox: see Relay.
 """
 
 import contextlib
 import fcntl
-import hashlib
 import hmac
 import http.client
 import http.server
 import json
 import os
 import re
+import secrets
 import selectors
 import shutil
 import signal
@@ -70,9 +71,14 @@ def own_address():
 
 
 class Relay:
-    """Firefox doesn't send media to 127.0.0.1. This passes packets on from the
-    computer's own address, and only those that come from the same address. Linux
-    drops packets from the network that claim to."""
+    """Firefox never sends media to 127.0.0.1, neither over UDP nor TCP, only to
+    addresses of the network. So while a Firefox shows the desktop, and only then,
+    one UDP port is open at this computer's own address.
+
+    It drops everything whose sender isn't that same address. Other computers can't
+    pretend to be it: Linux discards packets from the network that carry one of its
+    own addresses as their sender. What is let through still has to know the
+    session's WebRTC password, and is encrypted."""
 
     def __init__(self, address, port):
         self.address, self.target = address, ("127.0.0.1", port)
@@ -120,8 +126,8 @@ class Forwards:
     def __init__(self, machine):
         self.machine, self.open, self.lock = machine, [], threading.Lock()
 
-    def add(self, port):
-        """Open a guest's port. Returns the places where a browser reaches it."""
+    def add(self, port, firefox=False):
+        """Open a guest's port. Returns the places where the browser reaches it."""
         from . import qemu
         with self.lock:
             while len(self.open) >= VIEWERS:
@@ -136,7 +142,7 @@ class Forwards:
                         raise
             self.open.append(entry)
             places = [("127.0.0.1", entry["host"])]
-            if address := own_address():
+            if firefox and (address := own_address()):
                 with contextlib.suppress(OSError):
                     entry["relay"] = Relay(address, entry["host"])
                     places.append((address, entry["relay"].port))
@@ -183,10 +189,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # Another web page can point its own name at 127.0.0.1, but not hide that name.
         if self.headers.get("Host") not in (f"127.0.0.1:{server.server_port}", f"localhost:{server.server_port}"):
             return self.reply(403, b"Open this desktop at its own address.\n")
-        if match := re.fullmatch(r"/open/(\d+)/([0-9a-f]{64})", self.path):
-            if server.valid(*match.groups()):
-                return self.reply(302, b"", Location=f"/t/{server.code}")
-            return self.reply(403, b"This link has expired. Run: artemis desktop\n")
         if self.headers.get("Transfer-Encoding"):
             return self.reply(411, b"")
         length = self.headers.get("Content-Length", "0")
@@ -233,7 +235,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             answer = json.loads(data)
             sdp = answer["sdp"]
-            places = {port: self.server.forwards.add(port) for port in media_ports(sdp)[:2]}
+            firefox = "Firefox/" in self.headers.get("User-Agent", "")
+            places = {port: self.server.forwards.add(port, firefox) for port in media_ports(sdp)[:2]}
         except (ValueError, KeyError, TypeError):
             return data
         answer["sdp"] = readdress(sdp, places)
@@ -262,26 +265,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class Proxy(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port, upstream, code, forwards):
+    def __init__(self, port, upstream, forwards):
         super().__init__(("127.0.0.1", port), Handler)
-        self.upstream, self.code, self.forwards = upstream, code, forwards
+        self.upstream, self.forwards = upstream, forwards
 
     def handle_error(self, request, address):
         pass                            # browsers drop connections all the time
-
-    def valid(self, until, seal):
-        return time.time() < int(until) and hmac.compare_digest(seal, link_seal(self.code, until))
-
-
-def link_seal(code, until):
-    return hmac.new(code.encode(), f"artemis desktop {until}".encode(), hashlib.sha256).hexdigest()
-
-
-def short_link(port, code, seconds=60):
-    """An address that works for a minute. Browsers are started with it, because
-    other users of this computer can see the command lines of programs."""
-    until = str(int(time.time() + seconds))
-    return f"http://127.0.0.1:{port}/open/{until}/{link_seal(code, until)}"
 
 
 # Starting and stopping
@@ -319,7 +308,7 @@ def serve(machine):
             port = machine.config.get("desktop_port", 0)
             if not port or not qemu.port_free(port):
                 port = 0
-            server = Proxy(port, upstream, code, forwards)
+            server = Proxy(port, upstream, forwards)
             if server.server_port != port:
                 machine.save(desktop_port=server.server_port)   # the same address next time
             signal.signal(signal.SIGTERM, lambda *_: tunnel.terminate())
@@ -403,15 +392,45 @@ def desktop_command(options):
     address = f"http://127.0.0.1:{port}/t/{code}"
     if options.json:
         print(json.dumps({"machine": machine.name, "url": address}))
-    elif options.no_open or not open_browser(short_link(port, code)):
+    elif options.no_open or not open_browser(address):
         print(address)
         say("Open this address on this computer. It contains the access code, so don't share it.")
     else:
         say(f"The desktop of {machine.name} is open in your browser. Its address, with \"--no-open\", works until the desktop closes.")
 
 
-def open_browser(address):
-    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")) or not shutil.which("xdg-open"):
+def open_browser(address, wait=20):
+    """Open an address that contains the access code. Every user of a computer can
+    read the arguments of every program, so the browser is started with another
+    one, which works once. True when the browser has asked for it."""
+    opener = shutil.which("xdg-open")
+    if not opener or not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
         return False
-    done = subprocess.run(["xdg-open", address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-    return done.returncode == 0
+    path = "/" + secrets.token_urlsafe(24)
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        subprocess.Popen([opener, f"http://127.0.0.1:{server.getsockname()[1]}{path}"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return redirect_once(server, path, address, wait)
+
+
+def redirect_once(server, path, address, wait):
+    """Answer the first request for path with a redirect to address."""
+    end = time.monotonic() + wait
+    while (left := end - time.monotonic()) > 0:
+        server.settimeout(left)
+        try:
+            client, _ = server.accept()
+        except OSError:
+            return False
+        with client, contextlib.suppress(OSError):      # browsers also open connections they don't use
+            client.settimeout(1)
+            line = client.makefile("rb").readline(4096).decode("latin-1").split(" ")
+            if len(line) == 3 and line[0] == "GET" and hmac.compare_digest(line[1].encode(), path.encode()):
+                client.sendall(f"HTTP/1.1 302 Found\r\nLocation: {address}\r\nCache-Control: no-store\r\n"
+                               "Referrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
+                client.shutdown(socket.SHUT_WR)
+                while client.recv(4096):                # so that the answer isn't cut off
+                    pass
+                return True
+            client.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    return False

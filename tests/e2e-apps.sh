@@ -137,7 +137,7 @@ echo "--- Desktop in the browser"
 url=$(timeout 90 "$artemis" desktop -m "$name" --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["url"])')
 guest sh -c 'rm -f typed.in.browser; export WAYLAND_DISPLAY=wayland-0 LANG=C.UTF-8
     setsid -f foot -W 90x26 </dev/null >/dev/null 2>&1; sleep 1; setsid -f vkgears </dev/null >/dev/null 2>&1; sleep 1'
-video=$(node "$here/browser.mjs" "$browser" "$url" "$pictures/e2e-desktop.png" "touch typed.in.browser" "${E2E_CLICK:-560,640}")
+video=$(node "$here/browser.mjs" "$browser" "$url" "$pictures/e2e-desktop.png" "touch typed.in.browser" "${E2E_CLICK:-620,622}")
 echo "      $video"
 rate=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1] or "{}").get("fps", 0))' "$video")
 check "moving video arrives: $rate frames per second" test "$rate" -ge 25

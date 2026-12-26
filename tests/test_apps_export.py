@@ -129,6 +129,20 @@ class Export(unittest.TestCase):
         self.assertEqual(export.forget("arch"), ["org.gnome.Calculator"])
         self.assertEqual([one["machine"] for one in export.exported()], ["ubuntu"])
 
+    def test_forget_touches_only_our_entries_of_that_machine(self):
+        self.assertEqual(export.forget("arch"), [])             # there is no menu directory yet
+        mine = [export.add(self.machine, {**self.program, "id": ident}) for ident in ("a", "b")]
+        other = export.add(types.SimpleNamespace(name="arch-2", dir=self.machine.dir), self.program)
+        foreign = export.menu() / "artemis.arch.mine.desktop"
+        foreign.write_text("[Desktop Entry]\nName=Mine\n")
+        elsewhere = export.menu() / "firefox.desktop"
+        elsewhere.write_text(mine[0].read_text())               # ours by its text, not by its name
+        link = export.menu() / "artemis.arch.link.desktop"
+        link.symlink_to(other)
+        self.assertEqual(sorted(export.forget("arch")), ["a", "b"])
+        self.assertEqual([path.exists() for path in (*mine, other, foreign, elsewhere, link)], [False, False, True, True, True, True])
+        self.assertTrue(link.is_symlink())
+
     def test_icons(self):
         good = png()
         self.assertEqual(export.check_png(good), good)
