@@ -22,10 +22,8 @@ PACKAGES = {
     "ubuntu": "mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libglx-mesa0 vulkan-tools mesa-utils qemu-guest-agent chrony",
     "fedora": "mesa-vulkan-drivers mesa-dri-drivers mesa-libEGL mesa-libGL vulkan-tools egl-utils glx-utils qemu-guest-agent chrony",
 }
-PACKAGES["debian"] = PACKAGES["ubuntu"]
 
-# Arch supports only complete upgrades. Debian's own Mesa is from early 2025, so take
-# it from backports, where the image's kernel comes from too.
+# Arch supports only complete upgrades.
 INSTALL = {
     "arch": """
 systemctl is-enabled -q pacman-init.service && systemctl start pacman-init.service
@@ -37,12 +35,6 @@ export DEBIAN_FRONTEND=noninteractive
 dpkg --configure -a
 apt-get -q -o DPkg::Lock::Timeout=600 update
 apt-get -q -y -o DPkg::Lock::Timeout=600 install {packages}
-apt-get clean""",
-    "debian": """
-export DEBIAN_FRONTEND=noninteractive
-dpkg --configure -a
-apt-get -q -o DPkg::Lock::Timeout=600 update
-apt-get -q -y -o DPkg::Lock::Timeout=600 -t trixie-backports install {packages}
 apt-get clean""",
     "fedora": """
 dnf -y install {packages}
@@ -58,7 +50,7 @@ printf 'ptp_kvm\\nvirtiofs\\n' > /etc/modules-load.d/artemis.conf
 modprobe -a ptp_kvm virtiofs 2>/dev/null || true
 if [ -d /etc/chrony/conf.d ]; then conf=/etc/chrony/conf.d/artemis.conf; touch $conf; else conf=/etc/chrony.conf; fi
 grep -q ptp_kvm $conf || printf '\\n# Artemis: follow the host\\nrefclock PHC /dev/ptp_kvm poll 2 prefer trust\\nmakestep 1 -1\\n' >> $conf
-systemctl enable chrony.service 2>/dev/null || systemctl enable chronyd.service     # Debian and Ubuntu use the short name
+systemctl enable chrony.service 2>/dev/null || systemctl enable chronyd.service     # Ubuntu uses the short name
 systemctl enable qemu-guest-agent.service 2>/dev/null || true       # some start it by themselves
 
 # The shared folder, if this start has one.

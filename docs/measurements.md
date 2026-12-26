@@ -60,6 +60,9 @@ Arch's packages. Host, Venus and native context took turns.
 million numbers per run, the program checks each one, and the kernel's counters for
 QEMU's own processes show that the host's GPU did the work.
 
+Debian isn't offered by `artemis create`: its GPU worked, but installing the desktop
+beside the newer Mesa from backports failed.
+
 ## Memory
 
 A machine with a limit of 8 GB. The figures are what its memory takes from the host.

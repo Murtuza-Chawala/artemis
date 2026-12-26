@@ -37,9 +37,6 @@ DISTROS = {
                      "ubuntu-26.04-server-cloudimg-amd64.img", "SHA256SUMS", signature="SHA256SUMS.gpg"),
     "fedora": Distro("Fedora 45", "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/",
                      "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2", "Fedora-Cloud-45-1.4-x86_64-CHECKSUM", signature="inline"),
-    # The image with the backports kernel. Debian signs none of its cloud images.
-    "debian": Distro("Debian 13", "https://cloud.debian.org/images/cloud/trixie-backports/latest/",
-                     "debian-13-backports-generic-amd64.qcow2", "SHA512SUMS"),
 }
 
 

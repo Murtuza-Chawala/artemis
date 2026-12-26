@@ -42,7 +42,7 @@ def parser():
         return command
 
     command = add("create", create, "Make a machine, or continue one that was interrupted.")
-    command.add_argument("--distro", choices=("arch", "ubuntu", "fedora", "debian"), help="which Linux to install (default: arch)")
+    command.add_argument("--distro", choices=("arch", "ubuntu", "fedora"), help="which Linux to install (default: arch)")
     command.add_argument("--disk", type=number(10, 16384), metavar="GB", help="the largest size its disk can grow to (default: 100)")
     command.add_argument("--render-node", metavar="PATH", help="which GPU, like /dev/dri/renderD128 (default: the one with your screen)")
     command.add_argument("--skip-signature", action="store_true", help="accept an image by its checksum alone")
