@@ -2,11 +2,11 @@
 # your browser. You need this file, a PC with Linux and KVM, and Docker 28 or newer, or
 # rootless Podman with podman-compose.
 #
-#   docker compose up -d       # the first time, this builds and installs for some minutes
+#   docker compose up -d       # the first time, this downloads and installs for some minutes
 #   docker compose logs -f     # shows how far it is, then the address to open
 #   docker compose stop        # shuts the VM down
 #   docker compose down        # the same; the VM is kept, unless you add --volumes
-#   docker compose up -d --build                    # gets a newer Artemis
+#   docker compose pull && docker compose up -d     # gets a newer Artemis
 #   docker compose exec artemis artemis shell       # a terminal in the VM
 #
 # Open the address in Chrome, Edge or a similar browser. Firefox works only with Docker.
@@ -15,7 +15,8 @@ name: artemis
 
 services:
   artemis:
-    build:
+    image: ghcr.io/alimohammed1624/artemis:latest
+    build:                    # only when the image can't be downloaded
       context: https://github.com/alimohammed1624/artemis.git#main
       dockerfile: container/Containerfile
     environment:

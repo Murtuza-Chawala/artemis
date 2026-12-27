@@ -79,8 +79,9 @@ Commands: `create`, `start`, `stop`, `status`, `list`, `settings`, `remove`,
 
 ## In a container
 
-`compose.yaml` builds an image with everything that Artemis needs from the host, and
-`container/run.sh` in it creates the machine, starts it and stops it with the container.
+`compose.yaml` uses an image with everything that Artemis needs from the host. GitHub
+builds it after each change and every week, and publishes it when a machine could be
+installed with it. `container/run.sh` in it creates the machine, starts it and stops it with the container.
 
 - **QEMU runs as an ordinary user.** Docker starts the script as root, which takes over the
   shared folder's owner, or 1000. In rootless Podman root is you, so it stays.

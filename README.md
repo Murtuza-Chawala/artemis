@@ -77,7 +77,7 @@ docker compose up -d
 docker compose logs -f     # shows how far it is, then the address to open
 ```
 
-The first start builds the container and installs the machine, which takes a few minutes. You
+The first start downloads the container and installs the machine, which takes a few minutes. You
 get the whole desktop in a browser this way, not programs in their own windows. Firefox works
 with Docker, but not with Podman.
 
@@ -154,6 +154,7 @@ In a clone, `./install.sh` links that clone instead of downloading a copy.
 | `guest` | What is installed in the machine |
 | `tests` | `python3 -m unittest discover -s tests` |
 | `tests/e2e-core.sh`, `tests/e2e-apps.sh` | Check a real machine. They need KVM and a GPU |
+| `tests/container.sh` | Installs a machine with `compose.yaml`. Needs KVM, but no GPU |
 | [docs/design.md](docs/design.md) | Decisions and layout |
 
 Artemis is written from scratch and contains no code from other VM managers. Please
@@ -162,4 +163,6 @@ keep it so.
 ## License
 
 [MIT](LICENSE). Artemis downloads TailRemote (AGPL-3.0) into the machine, unmodified, and
-runs it there as a separate program. It isn't affiliated with TailRemote.
+runs it there as a separate program. It isn't affiliated with TailRemote. The container for
+`compose.yaml` holds unmodified packages of Arch Linux, with their licences in
+`/usr/share/licenses`.

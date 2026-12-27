@@ -1,0 +1,51 @@
+name: Container
+
+# Builds the container of compose.yaml, installs a machine in it without a GPU, and
+# publishes it only if the machine's desktop answers.
+on:
+  push:
+    branches: [main]
+    paths: [container/**, Containerfile, compose.yaml, artemis, lib/**, guest/**, .github/workflows/container.yml]
+  pull_request:
+    paths: [container/**, Containerfile, compose.yaml, artemis, lib/**, guest/**, .github/workflows/container.yml]
+  schedule:
+    - cron: "17 4 * * 1" # Arch's packages change all the time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: container/Containerfile
+          load: true
+          tags: ghcr.io/${{ github.repository }}:latest
+      - name: Install a machine and open its desktop
+        run: tests/container.sh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        run: |
+          docker tag "$IMAGE:latest" "$IMAGE:${GITHUB_SHA::7}"
+          docker push "$IMAGE:${GITHUB_SHA::7}"
+          docker push "$IMAGE:latest"
