@@ -39,11 +39,12 @@ distributions may have an older passt: `--network user` works without it, but th
 [machine is less isolated](#is-it-safe).
 
 ```sh
-git clone https://github.com/alimohammed1624/artemis && cd artemis
-./install.sh          # links artemis into ~/.local/bin, no sudo
-artemis doctor        # names the packages that are missing
+curl -fsSL https://raw.githubusercontent.com/alimohammed1624/artemis/main/install.sh | sh
 artemis create        # downloads Arch Linux, checks it, installs it
 ```
+
+The first line puts Artemis into `~/.local`, without sudo, and names the packages that are
+missing. Run it again to update, or with `| sh -s -- --uninstall` to remove it.
 
 `artemis create --distro ubuntu` makes an Ubuntu machine, and `fedora` a Fedora one. If it is interrupted, run it
 again and it continues.
@@ -129,6 +130,8 @@ The machine can't reach programs that listen only on your computer (127.0.0.1), 
 choose `--network user`. Nothing listens for other computers.
 
 ## Develop
+
+In a clone, `./install.sh` links that clone instead of downloading a copy.
 
 | Path | What it is |
 | --- | --- |
