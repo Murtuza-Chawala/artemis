@@ -68,6 +68,8 @@ class Server(ThreadingMixIn, UnixStreamServer):
 
 
 class Forwards:
+    published = None
+
     def __init__(self):
         self.added = []
 
@@ -140,6 +142,7 @@ class Ports(unittest.TestCase):
         with mock.patch.object(remote, "own_address", side_effect=AssertionError), mock.patch.object(remote, "Relay", side_effect=AssertionError):
             places = self.forwards.add(41887)
         self.assertEqual(places, [("127.0.0.1", self.opened[0]["host"])])
+        self.assertNotIn("address", self.opened[0])
 
     def test_firefox_gets_its_own_way_which_ends_with_the_viewer(self):
         with mock.patch.object(remote, "own_address", return_value="127.0.0.5"):
@@ -148,10 +151,30 @@ class Ports(unittest.TestCase):
         self.forwards.close()
         self.assertEqual(self.closed, self.opened)
 
+    def test_a_container_uses_only_the_port_that_it_publishes(self):
+        forwards = remote.Forwards(None, 7450)
+        self.addCleanup(forwards.close)
+        self.assertEqual([forwards.add(port) for port in (2000, 2001)], [[("127.0.0.1", 7450)]] * 2)
+        self.assertEqual([(entry["address"], entry["host"]) for entry in self.opened], [("0.0.0.0", 7450)] * 2)
+        self.assertEqual([entry["guest"] for entry in self.closed], [2000])
+        with mock.patch.object(remote, "own_address", return_value="172.18.0.2"), mock.patch.object(remote, "Relay", side_effect=AssertionError):
+            self.assertEqual(forwards.add(2005, firefox=True), [("127.0.0.1", 7450), ("172.18.0.2", 7450)])
+
     def test_old_ports_are_closed(self):
         for port in range(2000, 2000 + remote.VIEWERS + 3):
             self.forwards.add(port)
         self.assertEqual([entry["guest"] for entry in self.closed], [2000, 2001, 2002])
+
+
+class Start(unittest.TestCase):
+    def test_draws_in_software_only_without_a_gpu(self):
+        for mode, expected in (("off", 2), ("venus", 1)):
+            machine = mock.Mock(config={"helpers": ["tailremote"], "gpu_mode": mode})
+            machine.run.return_value = mock.Mock(returncode=0, stdout="a" * 20, stderr="")
+            with mock.patch.object(remote, "serving", return_value={"port": 7450, "code": "a" * 20}):
+                self.assertEqual(remote.start(machine), (7450, "a" * 20))
+            self.assertEqual(machine.run.call_count, expected)
+            self.assertEqual("WLR_RENDERER=pixman" in machine.run.call_args_list[0].args[0], mode == "off")
 
 
 class Handoff(unittest.TestCase):

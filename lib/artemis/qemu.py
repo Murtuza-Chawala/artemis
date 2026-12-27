@@ -57,6 +57,8 @@ def render_nodes():
     """The host's GPUs: node, kernel driver, and whether it drives the screen."""
     found = []
     for path in sorted(Path("/sys/class/drm").glob("renderD*")):
+        if not Path("/dev/dri", path.name).exists():        # a container is given only some of them
+            continue
         device = path / "device"
         driver = (device / "driver").resolve().name
         try:
@@ -249,7 +251,10 @@ def start_virtiofsd(config, runtime, log):
     if not program:
         raise Problem("Sharing a folder needs virtiofsd. Install the package virtiofsd, or turn sharing off with: "
                       f"artemis settings {config['name']} --no-share")
-    detached([program, "--shared-dir", path, "--socket-path", str(runtime / "share.sock"), "--sandbox", "namespace",
+    # A container is a sandbox already, and doesn't give root these rights.
+    sandbox = ["none", "--inode-file-handles=never", "--modcaps=-dac_read_search:-fowner:-fsetid:-mknod:-setfcap"] \
+        if os.environ.get("ARTEMIS_CONTAINER") else ["namespace"]
+    detached([program, "--shared-dir", path, "--socket-path", str(runtime / "share.sock"), "--sandbox", *sandbox,
               *ownership(os.getuid(), os.getgid(), config["uid"]), "--log-level", "warn"], stdout=log, stderr=log)
     for _ in range(100):
         if (runtime / "share.sock").exists():
@@ -404,16 +409,17 @@ def monitor(machine, line):
 
 
 def change_forward(machine, entry, add):
-    rule = f"127.0.0.1/{entry['host']}:{entry['guest']}"
+    address = entry.get("address", "127.0.0.1")
+    rule = f"{address}/{entry['host']}:{entry['guest']}"
     if machine.config.get("running", {}).get("passt"):
         done = subprocess.run(["pesto", "--add" if add else "--delete", f"--{entry['proto']}-ports", rule, str(machine.runtime / "ports.sock")],
                               capture_output=True, text=True, timeout=20)
         if done.returncode:
             raise Problem(f"Can't change the port {entry['host']}: {(done.stderr or done.stdout).strip().splitlines()[-1:]}")
     elif add:
-        monitor(machine, f"hostfwd_add net {entry['proto']}:127.0.0.1:{entry['host']}-:{entry['guest']}")
+        monitor(machine, f"hostfwd_add net {entry['proto']}:{address}:{entry['host']}-:{entry['guest']}")
     else:
-        qmp(machine, "human-monitor-command", **{"command-line": f"hostfwd_remove net {entry['proto']}:127.0.0.1:{entry['host']}"})
+        qmp(machine, "human-monitor-command", **{"command-line": f"hostfwd_remove net {entry['proto']}:{address}:{entry['host']}"})
 
 
 def add_forward(machine, entry):

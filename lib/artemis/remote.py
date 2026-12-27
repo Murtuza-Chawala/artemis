@@ -32,6 +32,7 @@ from . import config as cfg
 from .config import Problem, say
 
 GUEST_PORT = 7442
+EVERY = "0.0.0.0"
 VIEWERS = 4                             # UDP ports kept open, the newest ones
 ANSWER_LIMIT = 1 << 20
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
@@ -121,19 +122,25 @@ class Relay:
 
 class Forwards:
     """UDP ports for viewers. They aren't kept in the machine's settings: they end
-    with the viewer, this proxy or the machine."""
+    with the viewer, this proxy or the machine.
 
-    def __init__(self, machine):
-        self.machine, self.open, self.lock = machine, [], threading.Lock()
+    In a container, published is the one port that the computer's 127.0.0.1 passes on
+    under the same number. It is open at every address of the container, for the newest
+    viewer: TailRemote serves only one at a time."""
+
+    def __init__(self, machine, published=None):
+        self.machine, self.published, self.open, self.lock = machine, published, [], threading.Lock()
 
     def add(self, port, firefox=False):
         """Open a guest's port. Returns the places where the browser reaches it."""
         from . import qemu
         with self.lock:
-            while len(self.open) >= VIEWERS:
+            while len(self.open) >= (1 if self.published else VIEWERS):
                 self.remove(self.open[0])
             for attempt in range(5):
-                entry = {"guest": port, "host": qemu.free_port("udp"), "proto": "udp"}
+                entry = {"guest": port, "host": self.published or qemu.free_port("udp"), "proto": "udp"}
+                if self.published:
+                    entry["address"] = EVERY
                 try:
                     qemu.add_forward(self.machine, entry)
                     break
@@ -142,7 +149,9 @@ class Forwards:
                         raise
             self.open.append(entry)
             places = [("127.0.0.1", entry["host"])]
-            if firefox and (address := own_address()):
+            if firefox and self.published:      # Docker's containers can be reached at their own address
+                places += [(address, entry["host"]) for address in [own_address()] if address]
+            elif firefox and (address := own_address()):
                 with contextlib.suppress(OSError):
                     entry["relay"] = Relay(address, entry["host"])
                     places.append((address, entry["relay"].port))
@@ -236,7 +245,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             answer = json.loads(data)
             sdp = answer["sdp"]
             firefox = "Firefox/" in self.headers.get("User-Agent", "")
-            places = {port: self.server.forwards.add(port, firefox) for port in media_ports(sdp)[:2]}
+            places = {port: self.server.forwards.add(port, firefox) for port in media_ports(sdp)[:1 if self.server.forwards.published else 2]}
         except (ValueError, KeyError, TypeError):
             return data
         answer["sdp"] = readdress(sdp, places)
@@ -265,8 +274,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class Proxy(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port, upstream, forwards):
-        super().__init__(("127.0.0.1", port), Handler)
+    def __init__(self, port, upstream, forwards, address="127.0.0.1"):
+        super().__init__((address, port), Handler)
         self.upstream, self.forwards = upstream, forwards
 
     def handle_error(self, request, address):
@@ -289,7 +298,7 @@ def serving(machine):
         return cfg.read_json(state_file(machine)) or None
 
 
-def serve(machine):
+def serve(machine, published=None):
     """Run the proxy until the machine is off or "artemis desktop --stop"."""
     from . import qemu
     code = sys.stdin.readline().strip()
@@ -299,18 +308,21 @@ def serve(machine):
         upstream.unlink(missing_ok=True)
         tunnel = subprocess.Popen(machine.ssh_argv("-N", "-o", "ExitOnForwardFailure=yes", "-L", f"{upstream}:127.0.0.1:{GUEST_PORT}"),
                                   stdin=subprocess.DEVNULL)
-        forwards = Forwards(machine)
+        forwards = Forwards(machine, published)
         try:
             for _ in range(100):
                 if upstream.exists() or tunnel.poll() is not None:
                     break
                 time.sleep(0.1)
             port = machine.config.get("desktop_port", 0)
-            if not port or not qemu.port_free(port):
-                port = 0
-            server = Proxy(port, upstream, forwards)
-            if server.server_port != port:
-                machine.save(desktop_port=server.server_port)   # the same address next time
+            if published:
+                server = Proxy(published, upstream, forwards, EVERY)
+            else:
+                if not port or not qemu.port_free(port):
+                    port = 0
+                server = Proxy(port, upstream, forwards)
+                if server.server_port != port:
+                    machine.save(desktop_port=server.server_port)   # the same address next time
             signal.signal(signal.SIGTERM, lambda *_: tunnel.terminate())
             threading.Thread(target=server.serve_forever, daemon=True).start()
             state = state_file(machine)
@@ -323,10 +335,12 @@ def serve(machine):
                 path.unlink(missing_ok=True)
 
 
-def start(machine):
+def start(machine, published=None):
     """Start the guest's desktop and the proxy if needed. Returns port and code."""
     if "tailremote" not in machine.config.get("helpers", []):
         raise Problem(f"The desktop isn't installed in {machine.name}. Run: artemis create {machine.name}")
+    if machine.config.get("gpu_mode") == "off":     # TailRemote gets no picture from OpenGL in software
+        machine.run(["systemctl", "--user", "set-environment", "WLR_RENDERER=pixman"], timeout=30)
     width, height = machine.config.get("resolution", (1920, 1080))
     done = machine.run([f"{apps.GUEST}/desktop.sh", "start", f"{int(width)}x{int(height)}"], timeout=60, check=False)
     code = done.stdout.strip()
@@ -341,7 +355,8 @@ def start(machine):
         from .export import launcher
         environment = {**os.environ, "ARTEMIS_HOME": str(cfg.home())}
         with open(machine.runtime / "desktop.log", "w") as log:
-            process = subprocess.Popen([sys.executable, launcher(), "desktop", "--machine", machine.name, "--serve"], stdin=subprocess.PIPE,
+            process = subprocess.Popen([sys.executable, launcher(), "desktop", "--machine", machine.name, "--serve",
+                                        *(["--published", str(published)] if published else [])], stdin=subprocess.PIPE,
                                        stdout=log, stderr=log, start_new_session=True, cwd="/", env=environment, text=True)
         process.stdin.write(code + "\n")
         process.stdin.close()
@@ -367,11 +382,13 @@ def stop_proxy(machine):
 # Command
 
 def register(commands):
-    from .cli import machine_option
+    from .cli import machine_option, number
     parser = commands.add_parser("desktop", help="use the guest's whole desktop in a browser")
     parser.add_argument("--no-open", action="store_true", help="only print the address")
     parser.add_argument("--stop", action="store_true", help="close the desktop and the programs on it")
     parser.add_argument("--json", action="store_true", help="for scripts")
+    parser.add_argument("--published", type=number(1024, 65535), metavar="PORT",
+                        help="only in a container: use this port, TCP and UDP, which it publishes at 127.0.0.1 under the same number")
     parser.add_argument("--serve", action="store_true", help="used by Artemis itself")
     machine_option(parser)
     parser.set_defaults(handler=desktop_command)
@@ -381,14 +398,14 @@ def desktop_command(options):
     from .guest import Machine
     machine = Machine.load(options.machine, finished=True)
     if options.serve:
-        return serve(machine)
+        return serve(machine, options.published)
     if options.stop:
         stop_proxy(machine)
         if machine.running:
             machine.run([f"{apps.GUEST}/desktop.sh", "stop"], timeout=30)
         return say("The desktop is closed.")
     apps.ready(machine)
-    port, code = start(machine)
+    port, code = start(machine, options.published)
     address = f"http://127.0.0.1:{port}/t/{code}"
     if options.json:
         print(json.dumps({"machine": machine.name, "url": address}))

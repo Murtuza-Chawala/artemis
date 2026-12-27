@@ -1,0 +1,47 @@
+# Artemis without installing it: a Linux VM that shares your GPU, with its desktop in
+# your browser. You need this file, a PC with Linux and KVM, and Docker 28 or newer, or
+# rootless Podman with podman-compose.
+#
+#   docker compose up -d       # the first time, this builds and installs for some minutes
+#   docker compose logs -f     # shows how far it is, then the address to open
+#   docker compose stop        # shuts the VM down
+#   docker compose down        # the same; the VM is kept, unless you add --volumes
+#   docker compose up -d --build                    # gets a newer Artemis
+#   docker compose exec artemis artemis shell       # a terminal in the VM
+#
+# Open the address in Chrome, Edge or a similar browser. Firefox works only with Docker.
+
+name: artemis
+
+services:
+  artemis:
+    build:
+      context: https://github.com/alimohammed1624/artemis.git#main
+      dockerfile: container/Containerfile
+    environment:
+      DISTRO: arch            # or ubuntu, or fedora; each one is a VM of its own
+      MEMORY: ""              # in GB, the most it can take; empty: half of yours, up to 16
+      CPUS: ""                # empty: half of yours, up to 8
+      DISK: 100               # in GB, the most it can grow to; only for a new VM
+      GPU: auto               # or venus, native, off
+      RESOLUTION: 1920x1080
+      PORT: ${ARTEMIS_PORT:-7450}
+    ports: # only this PC can connect. All the numbers have to be the same
+      - 127.0.0.1:${ARTEMIS_PORT:-7450}:${ARTEMIS_PORT:-7450}/tcp
+      - 127.0.0.1:${ARTEMIS_PORT:-7450}:${ARTEMIS_PORT:-7450}/udp
+    devices:
+      - /dev/kvm              # missing? Turn on virtualization in your PC's firmware
+      - /dev/dri              # no GPU? Remove this line
+    volumes:
+      - machines:/data
+    #  - ./shared:/shared     # a folder of yours, as ~/Shared in the VM; create it first
+    # group_add: [keep-groups]  # Podman, if it can't use /dev/kvm or /dev/dri
+    # network_mode: pasta     # Podman, if the installation can't download anything
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID, SETPCAP]    # only to give up rights when it starts
+    security_opt: [no-new-privileges]
+    stop_grace_period: 150s   # the VM needs time to shut down
+    # restart: unless-stopped # turns it on with your PC, and again when you shut it down inside
+
+volumes:
+  machines:

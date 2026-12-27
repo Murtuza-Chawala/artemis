@@ -13,7 +13,8 @@ INSTALLERS = {"arch": "sudo pacman -S --needed", "debian": "sudo apt install", "
 NEEDS = {
     "qemu": ("qemu-base", "qemu-system-x86", "qemu-system-x86-core"),
     "qemu-img": ("qemu-img", "qemu-utils", "qemu-img"),
-    "qemu-gpu": ("qemu-hw-display-virtio-gpu-pci-gl qemu-hw-display-virtio-gpu-gl qemu-ui-egl-headless", "qemu-system-modules-opengl",
+    "qemu-gpu": ("qemu-hw-display-virtio-gpu qemu-hw-display-virtio-gpu-pci qemu-hw-display-virtio-gpu-gl qemu-hw-display-virtio-gpu-pci-gl "
+                 "qemu-ui-egl-headless", "qemu-system-modules-opengl",
                  "qemu-device-display-virtio-gpu-pci-gl qemu-ui-egl-headless"),
     "virgl": ("virglrenderer", "virgl-server", "virglrenderer"),
     "ssh": ("openssh", "openssh-client", "openssh-clients"),

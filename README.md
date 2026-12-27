@@ -66,6 +66,21 @@ artemis stop
 `open` and `play` need [waypipe](https://gitlab.freedesktop.org/mstoeckl/waypipe) and a
 Wayland desktop. `artemis --help` lists the rest.
 
+## Or with a compose file
+
+[compose.yaml](compose.yaml) is all you need, without the `artemis` command. It takes Docker 28
+or newer, or rootless Podman with `podman-compose`, and KVM. Change it as you like:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/alimohammed1624/artemis/main/compose.yaml
+docker compose up -d
+docker compose logs -f     # shows how far it is, then the address to open
+```
+
+The first start builds the container and installs the machine, which takes a few minutes. You
+get the whole desktop in a browser this way, not programs in their own windows. Firefox works
+with Docker, but not with Podman.
+
 <p align="center">
   <img src="docs/assets/desktop.png" width="800" alt="The VM's desktop in a browser, with a terminal that names the Radeon 8060S">
 </p>

@@ -1,0 +1,18 @@
+# What Artemis needs from a computer, for compose.yaml. Build it from the repository's
+# root: docker build -f container/Containerfile .
+FROM docker.io/library/archlinux:base
+
+RUN --mount=type=cache,target=/var/cache/pacman/pkg pacman -Syu --noconfirm --needed python openssh \
+        qemu-base qemu-img qemu-ui-egl-headless qemu-hw-display-virtio-gpu qemu-hw-display-virtio-gpu-pci \
+        qemu-hw-display-virtio-gpu-gl qemu-hw-display-virtio-gpu-pci-gl \
+        virglrenderer virtiofsd mesa vulkan-radeon vulkan-intel vulkan-nouveau \
+    && rm -rf /var/lib/pacman/sync/*
+
+COPY artemis LICENSE /opt/artemis/
+COPY lib /opt/artemis/lib
+COPY guest /opt/artemis/guest
+COPY --chmod=755 container/run.sh /usr/local/bin/artemis
+
+ENV ARTEMIS_CONTAINER=1 ARTEMIS_HOME=/data HOME=/data
+VOLUME /data
+ENTRYPOINT ["artemis"]

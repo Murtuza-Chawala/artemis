@@ -76,3 +76,21 @@ Commands: `create`, `start`, `stop`, `status`, `list`, `settings`, `remove`,
 - **Sound only plays.** The guest gets no microphone.
 - **A machine is found by its resolved path**, and QEMU counts as running until its last
   thread has ended and its lock on the disk is gone.
+
+## In a container
+
+`compose.yaml` builds an image with everything that Artemis needs from the host, and
+`container/run.sh` in it creates the machine, starts it and stops it with the container.
+
+- **QEMU runs as an ordinary user.** Docker starts the script as root, which takes over the
+  shared folder's owner, or 1000. In rootless Podman root is you, so it stays.
+- **The network is QEMU's own.** passt and virtiofsd's sandbox need namespaces, which
+  Docker's seccomp rules forbid. The 127.0.0.1 that the guest can reach is the container's.
+- **One port carries everything.** `artemis desktop --published PORT` listens for the page
+  over TCP and for the newest viewer's video over UDP, at every address of the container.
+  Docker publishes it under the same number at 127.0.0.1 only. TailRemote serves one viewer
+  at a time, so a second port would have no use.
+- **An installation that is interrupted starts over,** because packages may be half
+  installed. The downloaded image is kept.
+- **The `Containerfile` in the root is a link,** because podman-compose ignores `dockerfile`
+  when it builds from a Git address.
